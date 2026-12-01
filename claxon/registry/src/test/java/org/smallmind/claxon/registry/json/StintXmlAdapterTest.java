@@ -63,8 +63,8 @@ public class StintXmlAdapterTest {
 
     Stint stint = new StintXmlAdapter().unmarshal(node);
 
-    Assert.assertEquals(stint.getTime(), 5L);
-    Assert.assertEquals(stint.getTimeUnit(), TimeUnit.MINUTES);
+    Assert.assertEquals(stint.time(), 5L);
+    Assert.assertEquals(stint.timeUnit(), TimeUnit.MINUTES);
   }
 
   public void testUnmarshalOfNullReturnsNull () {
@@ -79,7 +79,7 @@ public class StintXmlAdapterTest {
     Stint original = new Stint(250, TimeUnit.MILLISECONDS);
     Stint roundTripped = adapter.unmarshal(adapter.marshal(original));
 
-    Assert.assertEquals(roundTripped.getTime(), original.getTime());
-    Assert.assertEquals(roundTripped.getTimeUnit(), original.getTimeUnit());
+    Assert.assertEquals(roundTripped.time(), original.time());
+    Assert.assertEquals(roundTripped.timeUnit(), original.timeUnit());
   }
 }

@@ -92,7 +92,7 @@ public class Paced implements Aggregate {
 
     this.clock = clock;
 
-    nanosecondsInWindow = StintUtility.convertToDouble(windowStint.getTime(), windowStint.getTimeUnit(), TimeUnit.NANOSECONDS);
+    nanosecondsInWindow = StintUtility.convertToDouble(windowStint.time(), windowStint.timeUnit(), TimeUnit.NANOSECONDS);
     markTime = clock.monotonicTime();
   }
 

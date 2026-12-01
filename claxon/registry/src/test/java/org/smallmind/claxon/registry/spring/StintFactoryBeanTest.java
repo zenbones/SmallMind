@@ -70,7 +70,7 @@ public class StintFactoryBeanTest {
 
     Stint produced = bean.getObject();
 
-    Assert.assertEquals(produced.getTime(), 250L);
-    Assert.assertEquals(produced.getTimeUnit(), TimeUnit.MILLISECONDS);
+    Assert.assertEquals(produced.time(), 250L);
+    Assert.assertEquals(produced.timeUnit(), TimeUnit.MILLISECONDS);
   }
 }

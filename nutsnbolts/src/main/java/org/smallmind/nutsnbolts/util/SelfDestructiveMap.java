@@ -83,7 +83,8 @@ public class SelfDestructiveMap<K extends Comparable<K>, S extends SelfDestructi
 
       return thread;
     });
-    ignitionExecutor.scheduleWithFixedDelay(this::igniteExpired, pulseTimeStint.getTime(), pulseTimeStint.getTime(), pulseTimeStint.getTimeUnit());
+
+    ignitionExecutor.scheduleWithFixedDelay(this::igniteExpired, pulseTimeStint.time(), pulseTimeStint.time(), pulseTimeStint.timeUnit());
   }
 
   /**
@@ -138,6 +139,7 @@ public class SelfDestructiveMap<K extends Comparable<K>, S extends SelfDestructi
     throws InterruptedException, TimeoutException {
 
     ignitionExecutor.shutdown();
+
     if (!ignitionExecutor.awaitTermination(3, TimeUnit.SECONDS)) {
       throw new FormattedTimeoutException("Unable to terminate the self-destructive map in (%d, %s)", 3, TimeUnit.SECONDS.name());
     }

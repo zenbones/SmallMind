@@ -1759,7 +1759,13 @@ zoned) using the corresponding `java.time.format.DateTimeFormatter`,
 auto-detecting the shape from the input.
 
 `Stint` is an immutable duration value (a non-negative `long` paired
-with a `TimeUnit`); `StintUtility.convertToDouble` converts between
+with a `TimeUnit`). Its natural ordering compares exact durations
+across units, including durations too large to express in `long`
+nanoseconds. Equivalent durations compare as zero, so a `TreeSet`
+treats them as the same element. Record equality uses the stored
+amount and unit. `Stint.toNanoseconds()` returns the exact
+nanosecond count and throws `IllegalArgumentException` if that count
+exceeds the range of a `long`. `StintUtility.convertToDouble` converts between
 units with sub-unit precision preserved when going from finer to
 coarser units. `TimeArithmetic` pairs a reference `ZonedDateTime` with
 a `TimeOperation` (`BEFORE`, `BEFORE_OR_ON`, `ON_OR_AFTER`, `AFTER`)
@@ -2217,6 +2223,12 @@ is most likely to reach for:
     `BigInteger`, floating-point, and integral primitive wrappers
     before comparing. Throws `FormattedRuntimeException` when handed a
     `Number` subtype it does not recognise.
+
+`WrappedNumericComparisonUtility`::
+    `compare(int, int)` orders counter values within a single cycle.
+    The order starts at zero, continues from `Integer.MAX_VALUE` to
+    `Integer.MIN_VALUE`, and ends at `-1`. The next increment
+    starts a new cycle at zero.
 
 `DirectionalComparator<T>` / `NaturalDirectionalComparator<T>`::
     Abstract base that carries a sort `Direction` (`ASCENDING` /

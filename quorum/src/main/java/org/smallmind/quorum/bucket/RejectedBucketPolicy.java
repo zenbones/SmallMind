@@ -33,20 +33,29 @@
 package org.smallmind.quorum.bucket;
 
 /**
- * Supplier of {@link TokenBucket} instances used when lazily creating child buckets.
- * <p>
- * Implementations configure and return a fully initialised bucket ready for use.
- * A factory is passed to {@link TokenBucket#add(BucketKey, BucketFactory)} so that
- * the parent bucket can defer construction of child entries until they are first needed.
- *
- * @param <T> the type of value governed by the produced buckets
+ * Rejects a selected key or all requests under a shared prefix.
  */
-public interface BucketFactory<T> {
+public class RejectedBucketPolicy extends BucketPolicy {
+
+  private static final RejectedBucketPolicy INSTANCE = new RejectedBucketPolicy();
 
   /**
-   * Constructs and returns a new, fully configured {@link TokenBucket}.
-   *
-   * @return a ready-to-use token bucket
+   * Returns the shared policy instance.
    */
-  TokenBucket<T> create ();
+  public static RejectedBucketPolicy instance () {
+
+    return INSTANCE;
+  }
+
+  @Override
+  public final Kind getKind () {
+
+    return Kind.REJECTED;
+  }
+
+  @Override
+  public final Balance createBalance (long now) {
+
+    return null;
+  }
 }

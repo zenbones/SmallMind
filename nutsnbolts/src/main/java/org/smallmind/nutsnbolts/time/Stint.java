@@ -32,17 +32,18 @@
  */
 package org.smallmind.nutsnbolts.time;
 
+import java.math.BigInteger;
 import java.util.concurrent.TimeUnit;
+import org.smallmind.nutsnbolts.lang.FormattedIllegalArgumentException;
 
 /**
  * Immutable value type pairing a non-negative duration with its {@link TimeUnit}.
+ * The natural ordering compares elapsed duration. Record equality compares the
+ * stored amount and unit.
  */
-public class Stint {
+public record Stint(TimeUnit timeUnit, long time) implements Comparable<Stint> {
 
   private static final Stint NONE = new Stint(0, TimeUnit.SECONDS);
-
-  private final TimeUnit timeUnit;
-  private final long time;
 
   /**
    * Creates a new {@code Stint} with the given duration and unit.
@@ -57,8 +58,7 @@ public class Stint {
       throw new IllegalArgumentException("Must represent a positive time duration");
     }
 
-    this.time = time;
-    this.timeUnit = timeUnit;
+    this(timeUnit, time);
   }
 
   /**
@@ -86,9 +86,10 @@ public class Stint {
   /**
    * Returns the numeric duration value.
    *
-   * @return the duration expressed in {@link #getTimeUnit()}
+   * @return the duration expressed in {@link #timeUnit ()}
    */
-  public long getTime () {
+  @Override
+  public long time () {
 
     return time;
   }
@@ -98,9 +99,29 @@ public class Stint {
    *
    * @return the {@link TimeUnit} for this stint
    */
-  public TimeUnit getTimeUnit () {
+  @Override
+  public TimeUnit timeUnit () {
 
     return timeUnit;
+  }
+
+  /**
+   * Compares the exact duration of this stint with another stint. Equivalent
+   * durations compare as zero across units.
+   *
+   * @param other the stint to compare with
+   * @return a negative number, zero, or a positive number if this stint is shorter
+   * than, equal in duration to, or longer than the other stint
+   * @throws NullPointerException if {@code other} is {@code null}
+   */
+  @Override
+  public int compareTo (Stint other) {
+
+    if (timeUnit == other.timeUnit) {
+      return Long.compare(time, other.time);
+    }
+
+    return toExactNanoseconds().compareTo(other.toExactNanoseconds());
   }
 
   /**
@@ -111,5 +132,31 @@ public class Stint {
   public long toMilliseconds () {
 
     return timeUnit.toMillis(time);
+  }
+
+  /**
+   * Converts this duration to an exact number of nanoseconds.
+   *
+   * @return the duration expressed in nanoseconds
+   * @throws FormattedIllegalArgumentException if the duration in nanoseconds is outside the {@code long} range
+   */
+  public long toNanoseconds () {
+
+    try {
+      return Math.multiplyExact(time, timeUnit.toNanos(1));
+    } catch (ArithmeticException exception) {
+      throw new FormattedIllegalArgumentException(exception, "Duration must be representable as a long in nanoseconds");
+    }
+  }
+
+  /**
+   * Converts this duration to an exact nanosecond count, including values outside
+   * the {@code long} range.
+   *
+   * @return the duration in nanoseconds as a {@link BigInteger}
+   */
+  public BigInteger toExactNanoseconds () {
+
+    return BigInteger.valueOf(time).multiply(BigInteger.valueOf(timeUnit.toNanos(1)));
   }
 }

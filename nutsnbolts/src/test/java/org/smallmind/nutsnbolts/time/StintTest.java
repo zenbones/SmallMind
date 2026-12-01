@@ -43,24 +43,24 @@ public class StintTest {
 
     Stint stint = new Stint(5, TimeUnit.SECONDS);
 
-    Assert.assertEquals(stint.getTime(), 5);
-    Assert.assertEquals(stint.getTimeUnit(), TimeUnit.SECONDS);
+    Assert.assertEquals(stint.time(), 5);
+    Assert.assertEquals(stint.timeUnit(), TimeUnit.SECONDS);
   }
 
   public void testStaticOfMatchesConstructor () {
 
     Stint stint = Stint.of(10, TimeUnit.MINUTES);
 
-    Assert.assertEquals(stint.getTime(), 10);
-    Assert.assertEquals(stint.getTimeUnit(), TimeUnit.MINUTES);
+    Assert.assertEquals(stint.time(), 10);
+    Assert.assertEquals(stint.timeUnit(), TimeUnit.MINUTES);
   }
 
   public void testNoneIsZeroSeconds () {
 
     Stint none = Stint.none();
 
-    Assert.assertEquals(none.getTime(), 0);
-    Assert.assertEquals(none.getTimeUnit(), TimeUnit.SECONDS);
+    Assert.assertEquals(none.time(), 0);
+    Assert.assertEquals(none.timeUnit(), TimeUnit.SECONDS);
   }
 
   public void testNoneIsSharedInstance () {
@@ -75,11 +75,41 @@ public class StintTest {
     Assert.assertEquals(new Stint(500, TimeUnit.MILLISECONDS).toMilliseconds(), 500L);
   }
 
+  public void testToNanosecondsConvertsExactlyAndRejectsOverflow () {
+
+    long maximumSeconds = Long.MAX_VALUE / 1_000_000_000L;
+
+    Assert.assertEquals(Stint.none().toNanoseconds(), 0L);
+    Assert.assertEquals(Stint.of(Long.MAX_VALUE, TimeUnit.NANOSECONDS).toNanoseconds(), Long.MAX_VALUE);
+    Assert.assertEquals(Stint.of(maximumSeconds, TimeUnit.SECONDS).toNanoseconds(), maximumSeconds * 1_000_000_000L);
+    Assert.expectThrows(IllegalArgumentException.class, () -> Stint.of(maximumSeconds + 1, TimeUnit.SECONDS).toNanoseconds());
+  }
+
+  public void testCompareToOrdersExactDurationsAcrossUnits () {
+
+    Stint oneSecond = Stint.of(1, TimeUnit.SECONDS);
+
+    Assert.assertEquals(oneSecond.compareTo(Stint.of(1000, TimeUnit.MILLISECONDS)), 0);
+    Assert.assertTrue(oneSecond.compareTo(Stint.of(999, TimeUnit.MILLISECONDS)) > 0);
+    Assert.assertTrue(oneSecond.compareTo(Stint.of(1001, TimeUnit.MILLISECONDS)) < 0);
+    Assert.assertTrue(oneSecond.compareTo(Stint.of(2, TimeUnit.SECONDS)) < 0);
+  }
+
+  public void testCompareToHandlesDurationsBeyondLongNanoseconds () {
+
+    long days = Long.MAX_VALUE / 24;
+    Stint inDays = Stint.of(days, TimeUnit.DAYS);
+    Stint inHours = Stint.of(days * 24, TimeUnit.HOURS);
+
+    Assert.assertEquals(inDays.compareTo(inHours), 0);
+    Assert.assertTrue(inDays.compareTo(Stint.of(days * 24 + 1, TimeUnit.HOURS)) < 0);
+  }
+
   public void testZeroTimeIsPermitted () {
 
     Stint zero = new Stint(0, TimeUnit.NANOSECONDS);
 
-    Assert.assertEquals(zero.getTime(), 0);
+    Assert.assertEquals(zero.time(), 0);
   }
 
   @Test(expectedExceptions = IllegalArgumentException.class)

@@ -135,7 +135,7 @@ public class Stratified implements Aggregate {
 
     this.clock = clock;
 
-    nanosecondsInWindow = StintUtility.convertToDouble(windowStint.getTime(), windowStint.getTimeUnit(), TimeUnit.NANOSECONDS);
+    nanosecondsInWindow = StintUtility.convertToDouble(windowStint.time(), windowStint.timeUnit(), TimeUnit.NANOSECONDS);
     writeRecorder = new Recorder(lowestDiscernibleValue, highestTrackableValue, numberOfSignificantValueDigits);
     readRecorder = new Recorder(lowestDiscernibleValue, highestTrackableValue, numberOfSignificantValueDigits);
     markTime = clock.monotonicTime();

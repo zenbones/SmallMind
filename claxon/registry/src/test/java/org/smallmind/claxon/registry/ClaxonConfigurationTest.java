@@ -125,8 +125,8 @@ public class ClaxonConfigurationTest {
     ClaxonConfiguration constructed = new ClaxonConfiguration(null, null, null, null, null, null, null);
 
     Assert.assertSame(constructed.getClock(), defaults.getClock());
-    Assert.assertEquals(constructed.getCollectionStint().getTime(), defaults.getCollectionStint().getTime());
-    Assert.assertEquals(constructed.getCollectionStint().getTimeUnit(), defaults.getCollectionStint().getTimeUnit());
+    Assert.assertEquals(constructed.getCollectionStint().time(), defaults.getCollectionStint().time());
+    Assert.assertEquals(constructed.getCollectionStint().timeUnit(), defaults.getCollectionStint().timeUnit());
     Assert.assertEquals(constructed.getRegistryTags().length, 0);
   }
 }

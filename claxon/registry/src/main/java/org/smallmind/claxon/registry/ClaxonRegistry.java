@@ -117,7 +117,7 @@ public class ClaxonRegistry {
 
       return thread;
     });
-    collectionExecutor.scheduleWithFixedDelay(this::collect, configuration.getCollectionStint().getTime(), configuration.getCollectionStint().getTime(), configuration.getCollectionStint().getTimeUnit());
+    collectionExecutor.scheduleWithFixedDelay(this::collect, configuration.getCollectionStint().time(), configuration.getCollectionStint().time(), configuration.getCollectionStint().timeUnit());
   }
 
   /**
@@ -155,11 +155,11 @@ public class ClaxonRegistry {
   public void stop ()
     throws InterruptedException, TimeoutException {
 
-    Stint interpolatdTerminationStint = (configuration.getTerminationStint() == null) ? new Stint(configuration.getCollectionStint().getTime() * 5, configuration.getCollectionStint().getTimeUnit()) : configuration.getTerminationStint();
+    Stint interpolatdTerminationStint = (configuration.getTerminationStint() == null) ? new Stint(configuration.getCollectionStint().time() * 5, configuration.getCollectionStint().timeUnit()) : configuration.getTerminationStint();
 
     collectionExecutor.shutdown();
-    if (!collectionExecutor.awaitTermination(interpolatdTerminationStint.getTime(), interpolatdTerminationStint.getTimeUnit())) {
-      throw new FormattedTimeoutException("Collection worker failed to terminate in time(%d, %s)", interpolatdTerminationStint.getTime(), interpolatdTerminationStint.getTimeUnit().name());
+    if (!collectionExecutor.awaitTermination(interpolatdTerminationStint.time(), interpolatdTerminationStint.timeUnit())) {
+      throw new FormattedTimeoutException("Collection worker failed to terminate in time(%d, %s)", interpolatdTerminationStint.time(), interpolatdTerminationStint.timeUnit().name());
     }
   }
 

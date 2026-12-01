@@ -32,131 +32,648 @@
  */
 package org.smallmind.quorum.bucket;
 
-import java.util.HashMap;
-import org.smallmind.nutsnbolts.time.Stint;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.LongSupplier;
+import java.util.function.ToLongFunction;
+import org.smallmind.quorum.bucket.BucketDecision.DecisionOutcome;
+import org.smallmind.quorum.bucket.BucketPolicy.Admission;
+import org.smallmind.quorum.bucket.BucketPolicy.Attempt;
+import org.smallmind.quorum.bucket.BucketPolicy.Balance;
+import org.smallmind.quorum.bucket.BucketPolicy.Kind;
 
 /**
- * Thread-safe token-bucket rate limiter with optional per-key child buckets.
- * <p>
- * Tokens accumulate at a configured rate up to a maximum capacity. Each call to
- * {@link #allowed(Object)} checks the current token balance and, when sufficient
- * tokens are available, deducts the cost of the input and returns {@code true}.
- * An optional hierarchy of child buckets allows a single instance to enforce both
- * an aggregate limit and independent per-partition limits simultaneously.
+ * An in-memory tree of on-demand token buckets with optional shared quotas.
  *
- * @param <T> the type of value being rate-limited
+ * @param <S> the path segment type for this tree
+ * @param <T> the input type used to select a bucket and determine the cost
  */
-public class TokenBucket<T> {
-
-  private final BucketQuantifier<T> quantifier;
-  private final BucketSelector<T> selector;
-  private final double limit;
-  private final double refillPerNanosecond;
-  private HashMap<BucketKey<T>, TokenBucket<T>> children;
-  private double capacity;
-  private long timestamp;
+public final class TokenBucket<S, T> implements AutoCloseable {
 
   /**
-   * Constructs a token bucket with the given capacity limit and refill rate.
-   * <p>
-   * The bucket starts fully charged. A {@code selector} is required so that
-   * child buckets registered via {@link #add(BucketKey, BucketFactory)} can be
-   * looked up when evaluating an input; it may safely return {@code null} when
-   * no child hierarchy is needed.
-   *
-   * @param quantifier     converts an input value to the number of tokens it costs
-   * @param selector       maps an input value to the child-bucket key that governs it
-   * @param limit          maximum token capacity; the bucket is initialized to this value
-   * @param refillQuantity number of tokens added per {@code refillRate} period
-   * @param refillRate     duration of one refill period expressed as a {@link Stint}
+   * The result of attempting to retire an exact node instance.
    */
-  public TokenBucket (BucketQuantifier<T> quantifier, BucketSelector<T> selector, double limit, double refillQuantity, Stint refillRate) {
+  public enum RemovalOutcome {
 
-    this.quantifier = quantifier;
-    this.selector = selector;
-    this.limit = limit;
+    /**
+     * The supplied instance is absent from the tree's non-root nodes.
+     */
+    NOT_ATTACHED,
 
-    refillPerNanosecond = refillQuantity / (double)refillRate.getTimeUnit().toNanos(refillRate.getTime());
+    /**
+     * The node is attached and has children or its policies prevent retirement.
+     */
+    RETAINED,
 
-    capacity = limit;
-    timestamp = System.nanoTime();
+    /**
+     * The node was detached and a slot was reclaimed.
+     */
+    REMOVED
+  }
+
+  private static final BucketDecision KEY_REJECTED = new BucketDecision(DecisionOutcome.KEY_REJECTED, -1, -1);
+  private static final BucketDecision NODE_LIMIT_REACHED = new BucketDecision(DecisionOutcome.NODE_LIMIT_REACHED, -1, -1);
+  private static final Resolution UNRESOLVED_KEY = new Resolution(null, KEY_REJECTED);
+  private static final Resolution TREE_FULL = new Resolution(null, NODE_LIMIT_REACHED);
+  private final Node<S> root;
+  private final int maximumChildNodes;
+  private final BucketSelector<S, ? super T> selector;
+  private final BucketQuantifier<S, ? super T> quantifier;
+  private final PolicyFactory<S> factory;
+  private final PolicyFactory<S> sharedFactory;
+  private final LongSupplier clock;
+  private volatile BucketInventory<S> inventory;
+  private int childNodes;
+
+  /**
+   * Creates a standalone bucket with a fixed policy and input-dependent cost.
+   */
+  public TokenBucket (BucketPolicy policy, ToLongFunction<? super T> quantifier) {
+
+    this(new BucketConfiguration<>(0, _ -> InherentBucketKey.root(), (_, input) -> quantifier.applyAsLong(input), _ -> policy));
+    Objects.requireNonNull(policy, "policy");
+    Objects.requireNonNull(quantifier, "quantifier");
   }
 
   /**
-   * Registers a child bucket for the given key, creating it via {@code factory} if absent.
-   * <p>
-   * An input passes this bucket only when it also passes the child bucket whose key
-   * matches the value returned by the selector. If the key is already registered the
-   * existing child is kept and {@code factory} is not called.
+   * Creates a tree from the supplied configuration. The bucket owns the
+   * inventory returned by the optional inventory factory.
    *
-   * @param key     identifier used to look up the child bucket during {@link #allowed(Object)}
-   * @param factory creates the child bucket when no entry yet exists for {@code key}
+   * @param configuration the settings to use for this tree
    */
-  public synchronized void add (BucketKey<T> key, BucketFactory<T> factory) {
+  public TokenBucket (BucketConfiguration<S, T> configuration) {
 
-    if (children == null) {
-      children = new HashMap<>();
+    InventoryFactory<S> inventoryFactory;
+
+    inventory = ((inventoryFactory = configuration.getInventoryFactory()) != null) ? inventoryFactory.createInventory(this) : null;
+    factory = configuration.getFactory();
+    sharedFactory = configuration.getSharedFactory();
+    selector = configuration.getSelector();
+    quantifier = configuration.getQuantifier();
+    maximumChildNodes = configuration.getMaximumChildNodes();
+    clock = configuration.getClock();
+    root = createNode(InherentBucketKey.root(), 0, null, null);
+  }
+
+  /**
+   * Closes the configured inventory once. Subsequent admissions use the same
+   * tree without inventory tracking.
+   */
+  @Override
+  public void close () {
+
+    BucketInventory<S> current;
+
+    synchronized (root) {
+      current = inventory;
+      inventory = null;
     }
-
-    if (!children.containsKey(key)) {
-      children.put(key, factory.create());
+    if (current != null) {
+      current.close();
     }
   }
 
   /**
-   * Tests whether {@code input} is permitted under the current token budget.
-   * <p>
-   * The bucket is first refilled based on elapsed time, then the token cost of
-   * {@code input} is compared against the available balance. If sufficient tokens
-   * exist, and every applicable child bucket also permits the input, the tokens are
-   * deducted and {@code true} is returned. Otherwise the bucket is unchanged and
-   * {@code false} is returned.
+   * Attempts to charge the input without waiting for tokens.
    *
-   * @param input the value to evaluate
-   * @return {@code true} if the input is within rate limits and tokens have been deducted;
-   * {@code false} if the input would exceed the budget
+   * @param input the original input to evaluate
+   * @return whether the input was admitted
+   * @throws IllegalArgumentException if the quantifier returns a negative cost
    */
-  public synchronized boolean allowed (T input) {
+  public boolean allowed (T input) {
 
-    return allowed(System.nanoTime(), input);
+    return consume(input, false).allowed();
   }
 
-  // synchronized in the case where a child might be shared between two bucket hierarchies
+  /**
+   * Attempts to charge the input and reports the decision, balance, and retry delay
+   * from that same attempt.
+   *
+   * @param input the original input to evaluate
+   * @return the admission decision
+   * @throws IllegalArgumentException if the quantifier returns a negative cost
+   */
+  public BucketDecision tryConsume (T input) {
+
+    return consume(input, true);
+  }
 
   /**
-   * Internal implementation shared by the public entry point and recursive child checks.
-   * <p>
-   * Refills the bucket to {@code current} nanoseconds, then evaluates the token cost.
-   * When a matching child bucket exists the check is delegated recursively using the same
-   * {@code current} timestamp so the entire hierarchy shares one consistent clock reading.
+   * Reclaims a childless non-root node if its policies can safely discard
+   * their full balances. Its policies are resolved anew on reuse.
    *
-   * @param current the current time in nanoseconds, used for refill calculation
-   * @param input   the value being evaluated
-   * @return {@code true} if this bucket (and any relevant child) permits the input
+   * @param key the path of the node to remove
+   * @return whether a node was removed and a slot was reclaimed
    */
-  private synchronized boolean allowed (long current, T input) {
+  public boolean removeIfFull (BucketKey<S, ?> key) {
 
-    double quantity;
+    synchronized (root) {
+      Node<S> node = findNode(key);
 
-    if (current > timestamp) {
-      if ((capacity += (current - timestamp) * refillPerNanosecond) > limit) {
-        capacity = limit;
+      return (node != null) && (node != root) && detachIfFull(node);
+    }
+  }
+
+  /**
+   * Reclaims the supplied node instance if it is still a childless non-root node
+   * in this tree and its policies permit retirement. Its policies are resolved
+   * anew on reuse.
+   *
+   * @param node the exact node to remove
+   * @return the outcome of checking and attempting to remove the node
+   */
+  public RemovalOutcome removeNodeIfFull (Node<S> node) {
+
+    synchronized (root) {
+      if (!isAttached(node)) {
+        return RemovalOutcome.NOT_ATTACHED;
       }
 
-      timestamp = current;
+      return detachIfFull(node) ? RemovalOutcome.REMOVED : RemovalOutcome.RETAINED;
     }
+  }
 
-    if ((quantity = quantifier.quantity(input)) <= capacity) {
+  Object treeLock () {
 
-      TokenBucket<T> child;
+    return root;
+  }
 
-      if ((children == null) || children.isEmpty() || ((child = children.get(selector.selection(input))) == null) || child.allowed(current, input)) {
-        capacity -= quantity;
+  // Called under the tree lock.
+  private boolean isAttached (Node<S> node) {
 
+    for (Node<S> current = node; current.parent != null; current = current.parent) {
+      if (current.parent.getChild(current.segment) != current) {
+        return false;
+      }
+      if (current.parent == root) {
         return true;
       }
     }
 
     return false;
+  }
+
+  private boolean detachIfFull (Node<S> node) {
+
+    if ((node.children != null) || !retire(node)) {
+      return false;
+    }
+
+    node.parent.removeChild(node.segment);
+    --childNodes;
+    if (inventory != null) {
+      inventory.removed(node);
+    }
+
+    return true;
+  }
+
+  private BucketDecision consume (T input, boolean detailed) {
+
+    BucketKey<S, ?> key = selector.select(input);
+
+    if (key == null) {
+      return KEY_REJECTED;
+    }
+
+    long quantity = quantifier.quantity(key, input);
+
+    if (quantity < 0) {
+      throw new IllegalArgumentException("Token cost must be non-negative");
+    }
+
+    if (root.rejected) {
+      return KEY_REJECTED;
+    }
+
+    Node<S> node = (inventory == null) ? findNode(key) : null;
+    Admission admission = (node == null) ? null : node.admission;
+
+    while (true) {
+      if (admission == null) {
+        Resolution resolution = (inventory == null) ? initialize(key) : resolveTrackedAdmission(key);
+
+        if (resolution.denial() != null) {
+          return resolution.denial();
+        }
+        admission = resolution.admission();
+      }
+
+      BucketDecision decision = admission.consume(quantity, detailed);
+
+      if (decision != null) {
+        return decision;
+      }
+      // Recheck under the tree lock if the previous admission was retired.
+      admission = null;
+    }
+  }
+
+  private Resolution resolveTrackedAdmission (BucketKey<S, ?> key) {
+
+    synchronized (root) {
+
+      Node<S> node = findNode(key);
+      Admission admission = (node == null) ? null : node.admission;
+      Resolution resolution;
+
+      if (admission == null) {
+        resolution = initialize(key);
+        if (resolution.denial() != null) {
+          return resolution;
+        }
+        node = findNode(key);
+      } else {
+        resolution = new Resolution(admission, null);
+      }
+
+      if (inventory != null) {
+        for (Node<S> current = node; (current != null) && (current != root); current = current.parent) {
+          inventory.updated(current);
+        }
+      }
+
+      return resolution;
+    }
+  }
+
+  Node<S> findNode (BucketKey<S, ?> key) {
+
+    List<S> segments = key.segments();
+    Node<S> node = root;
+
+    for (S segment : segments) {
+      if ((node = node.getChild(segment)) == null) {
+        return null;
+      }
+    }
+
+    return node;
+  }
+
+  private Resolution initialize (BucketKey<S, ?> key) {
+
+    synchronized (root) {
+      List<S> segments = key.segments();
+      List<SharedBalance> shared = new ArrayList<>();
+      Node<S> node = root;
+      int firstMissing = 0;
+
+      addShared(shared, node);
+      for (; firstMissing < segments.size(); firstMissing++) {
+        Node<S> child = node.getChild(segments.get(firstMissing));
+
+        if (child == null) {
+          break;
+        }
+        node = child;
+        addShared(shared, node);
+      }
+
+      int missing = segments.size() - firstMissing;
+
+      if ((missing == 0) && (node.admission != null)) {
+        return new Resolution(node.admission, null);
+      }
+      if (missing > (maximumChildNodes - childNodes)) {
+        return TREE_FULL;
+      }
+
+      BucketPolicy policy = factory.createPolicy(key);
+
+      if ((policy == null) || (policy.getKind() == Kind.REJECTED)) {
+        return UNRESOLVED_KEY;
+      }
+
+      Node<S> parent = node;
+      Node<S> firstNew = null;
+      List<Node<S>> created = ((inventory != null) && (missing > 0)) ? new ArrayList<>(missing) : null;
+
+      for (int index = firstMissing; index < segments.size(); index++) {
+        Node<S> child = createNode(key, index + 1, node, segments.get(index));
+
+        if (child.rejected) {
+          return UNRESOLVED_KEY;
+        }
+        if (firstNew == null) {
+          firstNew = child;
+        } else {
+          node.addChild(segments.get(index), child);
+        }
+        node = child;
+        addShared(shared, node);
+        if (created != null) {
+          created.add(node);
+        }
+      }
+
+      Admission admission = createAdmission(policy, shared, node, segments.isEmpty());
+      BucketInventory<S> current = inventory;
+
+      if ((created != null) && (current != null)) {
+        registerNodes(current, created);
+      }
+      node.admission = admission;
+      if (firstNew != null) {
+        parent.addChild(segments.get(firstMissing), firstNew);
+        childNodes += missing;
+      }
+
+      return new Resolution(admission, null);
+    }
+  }
+
+  private void registerNodes (BucketInventory<S> current, List<Node<S>> created) {
+
+    int index = 0;
+
+    try {
+      for (; index < created.size(); index++) {
+        current.created(created.get(index));
+      }
+    } catch (RuntimeException | Error exception) {
+      for (; index >= 0; index--) {
+        try {
+          current.removed(created.get(index));
+        } catch (RuntimeException | Error rollbackException) {
+          if (rollbackException != exception) {
+            exception.addSuppressed(rollbackException);
+          }
+        }
+      }
+      throw exception;
+    }
+  }
+
+  private Admission createAdmission (BucketPolicy policy, List<SharedBalance> shared, Node<S> node, boolean root) {
+
+    if ((policy.getKind() == Kind.METERED) && shared.isEmpty()) {
+      Admission directAdmission = policy.createDirectAdmission(root, clock);
+
+      if (directAdmission != null) {
+        return directAdmission;
+      }
+    }
+
+    AtomicReference<Balance> balance = (policy.getKind() == Kind.METERED) ? createBalance(policy) : null;
+
+    return new QuotaAdmission(balance, List.copyOf(shared), node, clock);
+  }
+
+  private Node<S> createNode (BucketKey<S, ?> key, int length, Node<S> parent, S segment) {
+
+    if (sharedFactory == null) {
+      return new Node<>(parent, segment, null, false);
+    } else {
+
+      BucketKey<S, ?> prefix = (length == 0) ? InherentBucketKey.root() : key.ancestor(length);
+      BucketPolicy policy = sharedFactory.createPolicy(prefix);
+
+      if ((policy == null) || (policy.getKind() == Kind.UNLIMITED)) {
+        return new Node<>(parent, segment, null, false);
+      }
+      if (policy.getKind() == Kind.REJECTED) {
+        return new Node<>(parent, segment, null, true);
+      }
+
+      return new Node<>(parent, segment, new SharedBalance(createBalance(policy), new ReentrantLock()), false);
+    }
+  }
+
+  private AtomicReference<Balance> createBalance (BucketPolicy policy) {
+
+    return new AtomicReference<>(Objects.requireNonNull(policy.createBalance(clock.getAsLong()), "Metered bucket policy balance"));
+  }
+
+  private void addShared (List<SharedBalance> shared, Node<S> node) {
+
+    if (node.shared != null) {
+      shared.add(node.shared);
+    }
+  }
+
+  private boolean retire (Node<S> node) {
+
+    Admission admission = node.admission;
+
+    if (admission != null) {
+      return admission.retire();
+    }
+
+    // A childless routing node without an admission has no writers to its balance.
+    return (node.shared == null) || node.shared.balance().get().canRetire(clock.getAsLong());
+  }
+
+  /**
+   * Identifies a node in a token bucket tree.
+   *
+   * @param <S> the tree's path segment type
+   */
+  public static final class Node<S> {
+
+    private final Node<S> parent;
+    private final S segment;
+    private final SharedBalance shared;
+    private final boolean rejected;
+    private volatile ConcurrentHashMap<S, Node<S>> children;
+    private volatile Admission admission;
+
+    private Node (Node<S> parent, S segment, SharedBalance shared, boolean rejected) {
+
+      this.parent = parent;
+      this.segment = segment;
+      this.shared = shared;
+      this.rejected = rejected;
+    }
+
+    private Node<S> getChild (S segment) {
+
+      ConcurrentHashMap<S, Node<S>> map = children;
+
+      return (map == null) ? null : map.get(segment);
+    }
+
+    // Called under the tree lock.
+    private void addChild (S segment, Node<S> child) {
+
+      if (children == null) {
+        ConcurrentHashMap<S, Node<S>> map = new ConcurrentHashMap<>();
+
+        map.put(segment, child);
+        children = map;
+      } else {
+        children.put(segment, child);
+      }
+    }
+
+    private void removeChild (S segment) {
+
+      children.remove(segment);
+      if (children.isEmpty()) {
+        children = null;
+      }
+    }
+  }
+
+  private record Resolution(Admission admission, BucketDecision denial) {
+
+  }
+
+  private record SharedBalance(AtomicReference<Balance> balance, ReentrantLock lock) {
+
+  }
+
+  private record QuotaAdmission(AtomicReference<Balance> direct, List<SharedBalance> shared, Node<?> node, LongSupplier clock) implements Admission {
+
+    @Override
+    public BucketDecision consume (long quantity, boolean detailed) {
+
+      if ((!detailed && (quantity == 0)) || ((direct == null) && shared.isEmpty())) {
+        return (node.admission == this) ? BucketDecision.alwaysAllowed() : null;
+      }
+
+      Attempt attempt = detailed ? new Attempt() : null;
+
+      return shared.isEmpty() ? consumeDirect(quantity, attempt) : consumeShared(quantity, attempt);
+    }
+
+    @Override
+    public boolean retire () {
+
+      lock();
+      try {
+        if ((direct == null) && (node.shared == null)) {
+          node.admission = null;
+          return true;
+        }
+
+        while (true) {
+          Balance previous = (direct == null) ? null : direct.get();
+          long now = clock.getAsLong();
+
+          if (((previous != null) && !previous.canRetire(now))
+                || ((node.shared != null) && !node.shared.balance().get().canRetire(now))) {
+            return false;
+          }
+          if ((direct == null) || direct.compareAndSet(previous, null)) {
+            node.admission = null;
+            return true;
+          }
+        }
+      } finally {
+        unlock();
+      }
+    }
+
+    private BucketDecision consumeDirect (long quantity, Attempt attempt) {
+
+      Balance previous = direct.get();
+
+      while (previous != null) {
+        Balance next = debit(previous, clock.getAsLong(), quantity, attempt);
+
+        if ((next == null) || (quantity == 0) || ((attempt != null) && !attempt.allowed())) {
+          return decision(next, quantity, attempt);
+        }
+
+        Balance observed = direct.compareAndExchange(previous, next);
+
+        if (observed == previous) {
+          return decision(next, quantity, attempt);
+        }
+        if (attempt != null) {
+          attempt.reset();
+        }
+        previous = observed;
+      }
+
+      return null;
+    }
+
+    private BucketDecision consumeShared (long quantity, Attempt attempt) {
+
+      lock();
+      try {
+        if (node.admission != this) {
+          return null;
+        }
+
+        long now = clock.getAsLong();
+        AtomicReference<Balance> firstShared = shared.getFirst().balance();
+        Balance firstUpdate = debit(firstShared.get(), now, quantity, attempt);
+
+        if ((attempt == null) && (firstUpdate == null)) {
+          return BucketDecision.rateLimited();
+        }
+
+        Balance[] otherUpdates = (shared.size() == 1) ? null : new Balance[shared.size() - 1];
+
+        for (int index = 1; index < shared.size(); index++) {
+          Balance update = debit(shared.get(index).balance().get(), now, quantity, attempt);
+
+          if ((attempt == null) && (update == null)) {
+            return BucketDecision.rateLimited();
+          }
+          otherUpdates[index - 1] = update;
+        }
+
+        Balance next = (direct == null) ? null : debit(direct.get(), now, quantity, attempt);
+        BucketDecision decision = (direct == null)
+                                    ? ((attempt == null) ? BucketDecision.alwaysAllowed() : attempt.decision(quantity))
+                                    : decision(next, quantity, attempt);
+
+        if (decision.allowed() && (quantity != 0)) {
+          firstShared.set(firstUpdate);
+          for (int index = 1; index < shared.size(); index++) {
+            assert otherUpdates != null;
+            shared.get(index).balance().set(otherUpdates[index - 1]);
+          }
+          if (direct != null) {
+            direct.set(next);
+          }
+        }
+
+        return decision;
+      } finally {
+        unlock();
+      }
+    }
+
+    private Balance debit (Balance balance, long now, long quantity, Attempt attempt) {
+
+      Balance next = balance.debit(now, quantity, attempt);
+
+      if ((next == null) && (attempt != null) && attempt.allowed()) {
+        throw new IllegalStateException("Bucket policy denied a debit without reporting a denial");
+      }
+
+      return next;
+    }
+
+    private BucketDecision decision (Balance next, long quantity, Attempt attempt) {
+
+      return (attempt == null)
+               ? ((next == null) ? BucketDecision.rateLimited() : BucketDecision.alwaysAllowed())
+               : attempt.decision(quantity);
+    }
+
+    private void lock () {
+
+      // Every operation acquires shared quota locks in root-to-leaf order.
+      for (SharedBalance entry : shared) {
+        entry.lock().lock();
+      }
+    }
+
+    private void unlock () {
+
+      for (int index = shared.size() - 1; index >= 0; index--) {
+        shared.get(index).lock().unlock();
+      }
+    }
   }
 }

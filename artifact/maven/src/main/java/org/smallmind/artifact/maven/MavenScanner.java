@@ -377,7 +377,7 @@ public class MavenScanner {
           } catch (Exception exception) {
             LoggerManager.getLogger(MavenScanner.class).error(exception);
           }
-        } while (!finishLatch.await(cycleStint.getTime(), cycleStint.getTimeUnit()));
+        } while (!finishLatch.await(cycleStint.time(), cycleStint.timeUnit()));
       } catch (InterruptedException interruptedException) {
         finishLatch.countDown();
       } finally {

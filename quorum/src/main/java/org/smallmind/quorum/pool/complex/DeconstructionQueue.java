@@ -66,7 +66,7 @@ import org.smallmind.scribe.pen.LoggerManager;
 public class DeconstructionQueue {
 
   private final ConcurrentSkipListMap<IgnitionKey, DeconstructionFuse> fuseMap = new ConcurrentSkipListMap<IgnitionKey, DeconstructionFuse>();
-  private final AtomicInteger ordinal = new AtomicInteger(0);
+  private final AtomicInteger ordinalCounter = new AtomicInteger(0);
 
   private ScheduledExecutorService ignitionExecutor;
 
@@ -101,7 +101,7 @@ public class DeconstructionQueue {
    */
   public int nextOrdinal () {
 
-    return ordinal.incrementAndGet();
+    return ordinalCounter.incrementAndGet();
   }
 
   /**
@@ -229,7 +229,7 @@ public class DeconstructionQueue {
 
       if ((comparison = Long.compare(ignitionTime, key.getIgnitionTime())) == 0) {
 
-        return ordinal - key.getOrdinal();
+        return Integer.compareUnsigned(ordinal, key.ordinal);
       }
 
       return comparison;

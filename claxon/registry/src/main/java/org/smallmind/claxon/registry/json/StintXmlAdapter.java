@@ -68,8 +68,8 @@ public class StintXmlAdapter extends XmlAdapter<JsonNode, Stint> {
 
       ObjectNode node = JsonNodeFactory.instance.objectNode();
 
-      node.put("time", stint.getTime());
-      node.put("timeUnit", stint.getTimeUnit().name());
+      node.put("time", stint.time());
+      node.put("timeUnit", stint.timeUnit().name());
 
       return node;
     }
