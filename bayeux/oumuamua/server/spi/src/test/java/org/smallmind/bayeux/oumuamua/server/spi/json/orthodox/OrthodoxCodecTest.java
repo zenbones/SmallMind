@@ -215,7 +215,7 @@ public class OrthodoxCodecTest {
 
     Message<OrthodoxValue>[] messages = codec.from("{\"data\":{\"k\":7}}");
 
-    ObjectValue<OrthodoxValue> data = messages[0].getData();
+    ObjectValue<OrthodoxValue> data = (ObjectValue<OrthodoxValue>)messages[0].getData();
 
     Assert.assertNotNull(data);
     Assert.assertEquals(((NumberValue<OrthodoxValue>)data.get("k")).asInt(), 7);

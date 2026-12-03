@@ -161,9 +161,10 @@ public class MessageDefaultsTest {
 
     Assert.assertNull(message.getData());
 
-    ObjectValue<TestValueFactory.TestValue> data = message.getData(true);
+    Value<TestValueFactory.TestValue> data = message.getData(true);
 
     Assert.assertNotNull(data);
+    Assert.assertEquals(data.getType(), ValueType.OBJECT);
     Assert.assertSame(message.get(Message.DATA), data);
   }
 
@@ -174,14 +175,15 @@ public class MessageDefaultsTest {
     Assert.assertNull(message.getAdvice());
   }
 
-  public void testGetDataIgnoresExistingNonObjectAndCreatesWhenRequested () {
+  public void testGetDataReturnsExistingNonObjectValue () {
 
     message.put(Message.DATA, "scalar");
 
-    ObjectValue<TestValueFactory.TestValue> data = message.getData(true);
+    Value<TestValueFactory.TestValue> data = message.getData();
 
     Assert.assertNotNull(data);
     Assert.assertSame(message.get(Message.DATA), data);
+    Assert.assertSame(message.getData(true), data);
   }
 
   public void testEncodeProducesJsonBytes ()

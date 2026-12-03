@@ -33,6 +33,7 @@
 package org.smallmind.bayeux.oumuamua.server.spi.json;
 
 import org.smallmind.bayeux.oumuamua.server.api.json.Message;
+import org.smallmind.bayeux.oumuamua.server.api.json.ObjectValue;
 import org.smallmind.bayeux.oumuamua.server.api.json.ValueType;
 import org.smallmind.bayeux.oumuamua.server.spi.json.orthodox.OrthodoxMessage;
 import org.smallmind.bayeux.oumuamua.server.spi.json.orthodox.OrthodoxValue;
@@ -116,6 +117,6 @@ public class MessageDoubleTest {
     MessageDouble<OrthodoxValue> doubled = new MessageDouble<>(inner);
 
     Assert.assertTrue(doubled.getData() instanceof MergingObjectValue);
-    Assert.assertEquals(doubled.getData().size(), 1);
+    Assert.assertEquals(((ObjectValue<OrthodoxValue>)doubled.getData()).size(), 1);
   }
 }

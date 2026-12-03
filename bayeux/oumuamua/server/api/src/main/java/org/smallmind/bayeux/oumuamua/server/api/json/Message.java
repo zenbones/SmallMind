@@ -123,7 +123,7 @@ public interface Message<V extends Value<V>> extends ObjectValue<V> {
    */
   default ObjectValue<V> getAdvice (boolean createIfAbsent) {
 
-    return getOrCreate(ADVICE, createIfAbsent);
+    return (ObjectValue<V>)getOrCreate(ADVICE, ValueType.OBJECT, createIfAbsent);
   }
 
   /**
@@ -144,28 +144,30 @@ public interface Message<V extends Value<V>> extends ObjectValue<V> {
    */
   default ObjectValue<V> getExt (boolean createIfAbsent) {
 
-    return getOrCreate(EXT, createIfAbsent);
+    return (ObjectValue<V>)getOrCreate(EXT, ValueType.OBJECT, createIfAbsent);
   }
 
   /**
-   * Returns the {@code data} object field if present, without creating it.
+   * Returns the {@code data} field if present, without creating it. Unlike {@code advice} and
+   * {@code ext}, the value may be any JSON type (object, array, string, number, boolean or null).
    *
-   * @return data object, or {@code null} if absent
+   * @return data value of whatever type was supplied, or {@code null} if absent
    */
-  default ObjectValue<V> getData () {
+  default Value<V> getData () {
 
     return getData(false);
   }
 
   /**
-   * Returns the {@code data} object field, optionally creating an empty object if absent.
+   * Returns the {@code data} field, optionally creating an empty object if absent. An existing value
+   * is returned as is, whatever its JSON type; only a missing field is populated.
    *
    * @param createIfAbsent {@code true} to create and insert an empty object when the field is missing
-   * @return data object, or {@code null} if absent and {@code createIfAbsent} is {@code false}
+   * @return existing data value, newly created empty object, or {@code null} if absent and {@code createIfAbsent} is {@code false}
    */
-  default ObjectValue<V> getData (boolean createIfAbsent) {
+  default Value<V> getData (boolean createIfAbsent) {
 
-    return getOrCreate(DATA, createIfAbsent);
+    return getOrCreate(DATA, null, createIfAbsent);
   }
 
   /**
@@ -187,20 +189,21 @@ public interface Message<V extends Value<V>> extends ObjectValue<V> {
   }
 
   /**
-   * Returns the named field as an {@link ObjectValue}, optionally inserting an empty object
-   * if the field is absent.
+   * Returns the named field, optionally inserting an empty object if the field is absent. A present
+   * value of a type other than the expected one is treated as absent.
    *
-   * @param field          field name to retrieve or create
-   * @param createIfAbsent {@code true} to create and store an empty object when the field is absent
-   * @return existing or newly created object value, or {@code null} if absent and not created
+   * @param field             field name to retrieve or create
+   * @param expectedValueType required type of an existing value, or {@code null} to accept any type
+   * @param createIfAbsent    {@code true} to create and store an empty object when the field is absent
+   * @return existing or newly created value, or {@code null} if absent and not created
    */
-  private ObjectValue<V> getOrCreate (String field, boolean createIfAbsent) {
+  private Value<V> getOrCreate (String field, ValueType expectedValueType, boolean createIfAbsent) {
 
     Value<V> value;
 
-    if (((value = get(field)) != null) && ValueType.OBJECT.equals(value.getType())) {
+    if (((value = get(field)) != null) && ((expectedValueType == null) || expectedValueType.equals(value.getType()))) {
 
-      return (ObjectValue<V>)value;
+      return value;
     } else if (createIfAbsent) {
 
       ObjectValue<V> createdValue;
