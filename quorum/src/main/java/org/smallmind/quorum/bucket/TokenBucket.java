@@ -83,7 +83,7 @@ public final class TokenBucket<S, T> implements AutoCloseable {
   private final int maximumChildNodes;
   private final BucketSelector<S, ? super T> selector;
   private final BucketQuantifier<S, ? super T> quantifier;
-  private final PolicyFactory<S> factory;
+  private final PolicyFactory<S> directFactory;
   private final PolicyFactory<S> sharedFactory;
   private final LongSupplier clock;
   private volatile BucketInventory<S> inventory;
@@ -110,7 +110,7 @@ public final class TokenBucket<S, T> implements AutoCloseable {
     InventoryFactory<S> inventoryFactory;
 
     inventory = ((inventoryFactory = configuration.getInventoryFactory()) != null) ? inventoryFactory.createInventory(this) : null;
-    factory = configuration.getFactory();
+    directFactory = configuration.getFactory();
     sharedFactory = configuration.getSharedFactory();
     selector = configuration.getSelector();
     quantifier = configuration.getQuantifier();
@@ -343,7 +343,7 @@ public final class TokenBucket<S, T> implements AutoCloseable {
         return TREE_FULL;
       }
 
-      BucketPolicy policy = factory.createPolicy(key);
+      BucketPolicy policy = directFactory.createPolicy(key);
 
       if ((policy == null) || (policy.getKind() == Kind.REJECTED)) {
         return UNRESOLVED_KEY;
