@@ -34,8 +34,6 @@ package org.smallmind.bayeux.oumuamua.server.spi.backbone.kafka;
 
 import java.io.IOException;
 import java.time.Duration;
-import java.util.Collections;
-import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -45,10 +43,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
-import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.apache.kafka.clients.consumer.OffsetCommitCallback;
 import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerRecord;
-import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.WakeupException;
 import org.smallmind.bayeux.oumuamua.server.api.Packet;
 import org.smallmind.bayeux.oumuamua.server.api.Server;
@@ -58,7 +55,8 @@ import org.smallmind.bayeux.oumuamua.server.spi.backbone.DebonedPacket;
 import org.smallmind.bayeux.oumuamua.server.spi.backbone.RecordUtility;
 import org.smallmind.kafka.utility.KafkaConnectionException;
 import org.smallmind.kafka.utility.KafkaConnector;
-import org.smallmind.kafka.utility.KafkaGroupProtocol;
+import org.smallmind.kafka.utility.KafkaConsumerConfiguration;
+import org.smallmind.kafka.utility.KafkaProducerConfiguration;
 import org.smallmind.kafka.utility.KafkaServer;
 import org.smallmind.nutsnbolts.scope.PerApplicationScope;
 import org.smallmind.nutsnbolts.scope.ScopeException;
@@ -88,6 +86,12 @@ import org.smallmind.scribe.pen.LoggerManager;
  * when it leaves none, the workers start with no scope, carrying only that inherited context. The producer's
  * executor only calls {@code producer.send} and is left unwrapped.
  *
+ * <p>The producer and the consumers take their tuning from the {@link KafkaProducerConfiguration} and
+ * {@link KafkaConsumerConfiguration} handed to the constructor, either of which may be left out. The producer
+ * configuration is read once, when the constructor opens the producer. The consumer configuration is kept, and is
+ * read each time a worker creates its consumer or replaces it after an error, so it is not to be changed once it
+ * has been handed over.
+ *
  * @param <V> the concrete {@link Value} type carried in Bayeux messages
  */
 public class KafkaBackbone<V extends Value<V>> implements Backbone<V> {
@@ -95,50 +99,90 @@ public class KafkaBackbone<V extends Value<V>> implements Backbone<V> {
   private final ExecutorService executorService = Executors.newVirtualThreadPerTaskExecutor();
   private final ComponentModulator componentModulator = new ComponentModulator();
   private final AtomicBoolean resourcesReleased = new AtomicBoolean(false);
-  private final KafkaConnector connector;
-  private final Producer<Long, byte[]> producer;
-  private final KafkaGroupProtocol groupProtocol;
   private final PerApplicationScope perApplicationScope;
+  private final KafkaConnector connector;
+  private final KafkaConsumerConfiguration consumerConfiguration;
+  private final Producer<Long, byte[]> producer;
   private final String nodeName;
   private final String topicName;
   private final String prefixedTopicName;
   private final String groupId;
-  private final boolean dynamicConsumers;
   private final Integer shutdownGracePeriodSeconds;
   private final int concurrencyLimit;
   private ConsumerWorker<V>[] workers;
 
   /**
-   * Creates the backbone, verifies broker availability, and opens a shared producer.
+   * Creates the backbone with a {@link KafkaProducerConfiguration} and a {@link KafkaConsumerConfiguration} on which
+   * nothing has been set, verifies broker availability, and opens a shared producer. The producer is fire-and-forget
+   * with no linger, and the consumer workers join the backbone's consumer group as dynamic members under the classic
+   * group protocol.
    *
-   * @param nodeName                  unique name for this cluster node; embedded in every produced record and
-   *                                  used to skip locally-originating records on consumption. When
-   *                                  {@code dynamicConsumers} is {@code false} it is also combined with the
-   *                                  worker index to form each consumer's {@code group.instance.id}
-   * @param concurrencyLimit          number of parallel consumer worker threads spawned at {@link #startUp}
-   * @param startupGracePeriodSeconds maximum seconds to wait for at least one broker to become reachable
-   * @param groupProtocol             Kafka group protocol for the backbone's consumer workers
-   * @param dynamicConsumers          {@code true} to join the backbone's consumer group as dynamic members, which
-   *                                  leave the group immediately on shutdown; {@code false} to join as static
-   *                                  members identified by {@code <nodeName>-<index>}
-   * @param topicName                 logical topic name; the actual Kafka topic is {@code oumuamua-<topicName>}
-   * @param perApplicationScope       the scope to bind on every consumer worker thread, or {@code null} to adopt
-   *                                  the scope bound on the thread that constructs this backbone; with none bound
-   *                                  either, the workers it starts run with no scope, carrying only the
-   *                                  {@code PerApplicationContext} they inherit from the thread calling
-   *                                  {@link #startUp}
-   * @param servers                   one or more Kafka bootstrap broker addresses
+   * @param nodeName                   unique name for this cluster node; embedded in every produced record and
+   *                                   used to skip locally-originating records on consumption
+   * @param concurrencyLimit           number of parallel consumer worker threads spawned at {@link #startUp}
+   * @param startupGracePeriodSeconds  maximum seconds to wait for at least one broker to become reachable
+   * @param shutdownGracePeriodSeconds maximum seconds {@link #shutDown} waits for queued send tasks to hand their
+   *                                   records to the producer, and again for the producer to flush them to the
+   *                                   broker; {@code null} uses {@code startupGracePeriodSeconds}
+   * @param topicName                  logical topic name; the actual Kafka topic is {@code oumuamua-<topicName>}
+   * @param perApplicationScope        the scope to bind on every consumer worker thread, or {@code null} to adopt
+   *                                   the scope bound on the thread that constructs this backbone; with none bound
+   *                                   either, the workers it starts run with no scope, carrying only the
+   *                                   {@code PerApplicationContext} they inherit from the thread calling
+   *                                   {@link #startUp}
+   * @param servers                    one or more Kafka bootstrap broker addresses
    * @throws KafkaConnectionException if no broker is reachable within the startup grace period
    * @throws ScopeException           if a scope was given and a different scope is bound on the constructing thread
    */
-  public KafkaBackbone (String nodeName, int concurrencyLimit, int startupGracePeriodSeconds, Integer shutdownGracePeriodSeconds, KafkaGroupProtocol groupProtocol, boolean dynamicConsumers, String topicName, PerApplicationScope perApplicationScope, KafkaServer... servers)
+  public KafkaBackbone (String nodeName, int concurrencyLimit, int startupGracePeriodSeconds, Integer shutdownGracePeriodSeconds, String topicName, PerApplicationScope perApplicationScope, KafkaServer... servers)
+    throws KafkaConnectionException {
+
+    this(nodeName, concurrencyLimit, startupGracePeriodSeconds, shutdownGracePeriodSeconds, topicName, perApplicationScope, new KafkaProducerConfiguration(), new KafkaConsumerConfiguration(), servers);
+  }
+
+  /**
+   * Creates the backbone, verifies broker availability, and opens a shared producer tuned by
+   * {@code producerConfiguration}. The consumer workers started by {@link #startUp} are tuned by
+   * {@code consumerConfiguration}.
+   *
+   * @param nodeName                   unique name for this cluster node; embedded in every produced record and
+   *                                   used to skip locally-originating records on consumption. When
+   *                                   {@code consumerConfiguration} is not dynamic it is also combined with the
+   *                                   worker index to form each consumer's {@code group.instance.id}
+   * @param concurrencyLimit           number of parallel consumer worker threads spawned at {@link #startUp}
+   * @param startupGracePeriodSeconds  maximum seconds to wait for at least one broker to become reachable
+   * @param shutdownGracePeriodSeconds maximum seconds {@link #shutDown} waits for queued send tasks to hand their
+   *                                   records to the producer, and again for the producer to flush them to the
+   *                                   broker; {@code null} uses {@code startupGracePeriodSeconds}
+   * @param topicName                  logical topic name; the actual Kafka topic is {@code oumuamua-<topicName>}
+   * @param perApplicationScope        the scope to bind on every consumer worker thread, or {@code null} to adopt
+   *                                   the scope bound on the thread that constructs this backbone; with none bound
+   *                                   either, the workers it starts run with no scope, carrying only the
+   *                                   {@code PerApplicationContext} they inherit from the thread calling
+   *                                   {@link #startUp}
+   * @param producerConfiguration      the tuning of the backbone's producer, read once by this constructor;
+   *                                   {@code null} is treated as a configuration on which nothing has been set
+   * @param consumerConfiguration      the group protocol, group membership and fetch tuning of the backbone's
+   *                                   consumer workers, kept and read each time a worker creates or replaces its
+   *                                   consumer. A dynamic configuration joins the backbone's consumer group as
+   *                                   dynamic members, which leave the group immediately on shutdown; one that
+   *                                   is not dynamic joins as static members identified by
+   *                                   {@code <nodeName>-<index>}. {@code null} is treated as a configuration on
+   *                                   which nothing has been set
+   * @param servers                    one or more Kafka bootstrap broker addresses
+   * @throws KafkaConnectionException if no broker is reachable within the startup grace period
+   * @throws ScopeException           if a scope was given and a different scope is bound on the constructing thread
+   * @throws IllegalArgumentException if the delivery timeout of {@code producerConfiguration} is less than its
+   *                                  linger plus its request timeout, which is checked once a broker has been
+   *                                  reached
+   */
+  public KafkaBackbone (String nodeName, int concurrencyLimit, int startupGracePeriodSeconds, Integer shutdownGracePeriodSeconds, String topicName, PerApplicationScope perApplicationScope, KafkaProducerConfiguration producerConfiguration, KafkaConsumerConfiguration consumerConfiguration, KafkaServer... servers)
     throws KafkaConnectionException {
 
     this.nodeName = nodeName;
     this.concurrencyLimit = concurrencyLimit;
     this.shutdownGracePeriodSeconds = (shutdownGracePeriodSeconds == null) ? startupGracePeriodSeconds : shutdownGracePeriodSeconds;
-    this.groupProtocol = groupProtocol;
-    this.dynamicConsumers = dynamicConsumers;
+    this.consumerConfiguration = (consumerConfiguration == null) ? new KafkaConsumerConfiguration() : consumerConfiguration;
     this.topicName = topicName;
     this.perApplicationScope = PerApplicationScope.resolve(perApplicationScope);
 
@@ -149,7 +193,7 @@ public class KafkaBackbone<V extends Value<V>> implements Backbone<V> {
     LoggerManager.getLogger(KafkaBackbone.class).info("Started Kafka backbone with bootstrap servers(%s)...", connector.getBoostrapServers());
 
     prefixedTopicName = "oumuamua-" + topicName;
-    producer = connector.createProducer("oumuamua-producer-" + topicName + "-" + nodeName);
+    producer = connector.createProducer("oumuamua-producer-" + topicName + "-" + nodeName, (producerConfiguration == null) ? new KafkaProducerConfiguration() : producerConfiguration);
   }
 
   /**
@@ -164,7 +208,7 @@ public class KafkaBackbone<V extends Value<V>> implements Backbone<V> {
    */
   private Consumer<Long, byte[]> createConsumer (int index) {
 
-    return connector.createConsumer(groupProtocol, nodeName + "-" + index, "oumuamua-consumer-" + index + "-" + topicName + "-" + nodeName, groupId, dynamicConsumers, prefixedTopicName);
+    return connector.createConsumer(consumerConfiguration, nodeName + "-" + index, "oumuamua-consumer-" + index + "-" + topicName + "-" + nodeName, groupId, prefixedTopicName);
   }
 
   /**
@@ -313,17 +357,25 @@ public class KafkaBackbone<V extends Value<V>> implements Backbone<V> {
 
   /**
    * Single-threaded consumer that polls the backbone topic, deserializes each record, delivers
-   * packets from remote nodes to the local server, commits offsets per partition, and replaces
-   * its consumer automatically on recoverable errors.
+   * packets from remote nodes to the local server, commits its position after each delivered batch
+   * without waiting on the broker, and replaces its consumer automatically on recoverable errors.
    */
   private class ConsumerWorker<V extends Value<V>> implements Runnable {
 
+    private final OffsetCommitCallback offsetCommitCallback = (committedOffsetMap, exception) -> {
+      if (exception != null) {
+        commitRequired = true;
+        LoggerManager.getLogger(KafkaBackbone.class).warn(exception, "Kafka backbone(%s) failed to commit its consumer offsets", prefixedTopicName);
+      }
+    };
     private final CountDownLatch exitLatch = new CountDownLatch(1);
     private final AtomicBoolean finished = new AtomicBoolean(false);
     private final Server<V> server;
     private final String nodeName;
     private final int index;
     private Consumer<Long, byte[]> consumer;
+    // Read and written on the worker thread alone, as the consumer invokes the commit callback from within the worker's own calls
+    private boolean commitRequired;
 
     /**
      * Creates a consumer worker for the given server and slot.
@@ -370,13 +422,17 @@ public class KafkaBackbone<V extends Value<V>> implements Backbone<V> {
         consumer.close();
       } finally {
         consumer = createConsumer(index);
+        commitRequired = false;
       }
     }
 
     /**
      * Polls the backbone topic in a loop.  For each record, deserializes the packet and — if
-     * the producing node differs from the local node — delivers it to the server.  Offsets are
-     * committed synchronously per partition after each batch.  On recoverable poll errors the
+     * the producing node differs from the local node — delivers it to the server.  Once a batch
+     * has been delivered, the consumer's position on every partition it holds is committed in a single
+     * asynchronous commit, so the next poll does not wait on the broker.  A commit reported as failed
+     * is logged at WARN, leaves the last commit to succeed in force, and is made again after the next
+     * poll, whether or not that poll returns records.  On recoverable poll errors the
      * consumer is replaced before the next iteration.  A {@link WakeupException} from a
      * {@link #signalStop()} call exits the loop cleanly; unexpected wakeups are logged as errors.
      */
@@ -390,30 +446,26 @@ public class KafkaBackbone<V extends Value<V>> implements Backbone<V> {
             ConsumerRecords<Long, byte[]> records;
 
             if (((records = consumer.poll(Duration.ofSeconds(3))) != null) && (!records.isEmpty())) {
-              for (TopicPartition partition : records.partitions()) {
+              for (ConsumerRecord<Long, byte[]> record : records) {
+                try {
 
-                List<ConsumerRecord<Long, byte[]>> recordList;
-                long lastOffset = 0;
+                  DebonedPacket<V> debonedPacket = RecordUtility.deserialize(server.getCodec(), record.value());
 
-                for (ConsumerRecord<Long, byte[]> record : recordList = records.records(partition)) {
-                  try {
-
-                    DebonedPacket<V> debonedPacket = RecordUtility.deserialize(server.getCodec(), record.value());
-
-                    if (!nodeName.equals(debonedPacket.getNodeName())) {
-                      server.deliver(null, debonedPacket.getPacket(), false);
-                    }
-                  } catch (Exception exception) {
-                    LoggerManager.getLogger(KafkaBackbone.class).error(exception);
+                  if (!nodeName.equals(debonedPacket.getNodeName())) {
+                    server.deliver(null, debonedPacket.getPacket(), false);
                   }
-
-                  lastOffset = record.offset();
-                }
-
-                if (!recordList.isEmpty()) {
-                  consumer.commitSync(Collections.singletonMap(partition, new OffsetAndMetadata(lastOffset + 1)));
+                } catch (Exception exception) {
+                  LoggerManager.getLogger(KafkaBackbone.class).error(exception);
                 }
               }
+
+              commitRequired = true;
+            }
+
+            if (commitRequired) {
+              commitRequired = false;
+              // Every record the consumer has returned has been delivered by now, so its position on each partition it holds is committed, without waiting on the broker
+              consumer.commitAsync(offsetCommitCallback);
             }
           } catch (WakeupException wakeupException) {
             if (!finished.get()) {

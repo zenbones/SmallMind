@@ -74,45 +74,6 @@ public final class BucketConfiguration<S, T> {
     this.factory = Objects.requireNonNull(factory, "factory");
   }
 
-  /**
-   * Sets the policy factory for shared quotas, including the root quota.
-   *
-   * @param sharedFactory configures each prefix, or {@code null} to disable shared quotas
-   * @return this configuration
-   */
-  public BucketConfiguration<S, T> setSharedFactory (PolicyFactory<S> sharedFactory) {
-
-    this.sharedFactory = sharedFactory;
-
-    return this;
-  }
-
-  /**
-   * Sets the factory that creates the inventory owned by each bucket.
-   *
-   * @param inventoryFactory creates an inventory, or {@code null} to disable tracking
-   * @return this configuration
-   */
-  public BucketConfiguration<S, T> setInventoryFactory (InventoryFactory<S> inventoryFactory) {
-
-    this.inventoryFactory = inventoryFactory;
-
-    return this;
-  }
-
-  /**
-   * Sets the clock used to measure elapsed time for token refill.
-   *
-   * @param clock a thread-safe source of monotonic nanosecond readings
-   * @return this configuration
-   */
-  public BucketConfiguration<S, T> setClock (LongSupplier clock) {
-
-    this.clock = Objects.requireNonNull(clock, "clock");
-
-    return this;
-  }
-
   int getMaximumChildNodes () {
 
     return maximumChildNodes;
@@ -138,13 +99,52 @@ public final class BucketConfiguration<S, T> {
     return sharedFactory;
   }
 
+  /**
+   * Sets the policy factory for shared quotas, including the root quota.
+   *
+   * @param sharedFactory configures each prefix, or {@code null} to disable shared quotas
+   * @return this configuration
+   */
+  public BucketConfiguration<S, T> setSharedFactory (PolicyFactory<S> sharedFactory) {
+
+    this.sharedFactory = sharedFactory;
+
+    return this;
+  }
+
   InventoryFactory<S> getInventoryFactory () {
 
     return inventoryFactory;
   }
 
+  /**
+   * Sets the factory that creates the inventory owned by each bucket.
+   *
+   * @param inventoryFactory creates an inventory, or {@code null} to disable tracking
+   * @return this configuration
+   */
+  public BucketConfiguration<S, T> setInventoryFactory (InventoryFactory<S> inventoryFactory) {
+
+    this.inventoryFactory = inventoryFactory;
+
+    return this;
+  }
+
   LongSupplier getClock () {
 
     return clock;
+  }
+
+  /**
+   * Sets the clock used to measure elapsed time for token refill.
+   *
+   * @param clock a thread-safe source of monotonic nanosecond readings
+   * @return this configuration
+   */
+  public BucketConfiguration<S, T> setClock (LongSupplier clock) {
+
+    this.clock = Objects.requireNonNull(clock, "clock");
+
+    return this;
   }
 }

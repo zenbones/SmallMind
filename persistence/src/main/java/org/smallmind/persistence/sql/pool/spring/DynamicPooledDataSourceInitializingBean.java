@@ -152,7 +152,7 @@ public class DynamicPooledDataSourceInitializingBean implements InitializingBean
    * @throws ComponentPoolException                                              if startup fails
    * @throws RuntimeBeansException                                               if no {@link SpringPropertyAccessor} is registered under the per-application scope or context bound on the calling thread, a mapping names an undefined pool, or a pool definition is invalid (no connections, a single non-null context, or a missing or incomplete connection definition at some index)
    * @throws org.smallmind.nutsnbolts.lang.MissingPerApplicationContextException if the calling thread has neither a per-application scope nor a per-application context bound
-   * @throws org.smallmind.nutsnbolts.scope.ScopeException                        if a scope was given to this bean and a different scope is bound on the calling thread
+   * @throws org.smallmind.nutsnbolts.scope.ScopeException                       if a scope was given to this bean and a different scope is bound on the calling thread
    * @throws NumberFormatException                                               if a connection index in a property key is not numeric
    */
   @Override

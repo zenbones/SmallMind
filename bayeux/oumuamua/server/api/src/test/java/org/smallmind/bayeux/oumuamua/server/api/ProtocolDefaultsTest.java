@@ -112,7 +112,7 @@ public class ProtocolDefaultsTest {
     }
 
     @Override
-    public long getLongPollTimeoutMilliseconds () {
+    public long getLongPollWindowMilliseconds () {
 
       return 0;
     }

@@ -185,7 +185,7 @@ public class AbstractProtocolTest {
     }
 
     @Override
-    public long getLongPollTimeoutMilliseconds () {
+    public long getLongPollWindowMilliseconds () {
 
       return 0L;
     }

@@ -58,10 +58,10 @@ public class TokenBucketTest {
     AtomicInteger factoryCalls = new AtomicInteger();
     BucketConfiguration<String, String> configuration = new BucketConfiguration<String, String>(1, InherentBucketKey::of,
       (_, _) -> 1, _ -> UnlimitedBucketPolicy.instance()).setInventoryFactory(_ -> {
-        factoryCalls.incrementAndGet();
+      factoryCalls.incrementAndGet();
 
-        return null;
-      });
+      return null;
+    });
 
     try (TokenBucket<String, String> bucket = new TokenBucket<>(configuration)) {
       Assert.assertTrue(bucket.allowed("first"));
@@ -120,7 +120,7 @@ public class TokenBucketTest {
     AtomicLong clock = new AtomicLong();
     TokenBucket<Void, Long> bucket = new TokenBucket<>(
       new BucketConfiguration<Void, Long>(0, input -> InherentBucketKey.root(), (key, input) -> input,
-      key -> new WholeNumberPolicy(3, 3, Stint.of(10, TimeUnit.NANOSECONDS))).setClock(clock::get));
+        key -> new WholeNumberPolicy(3, 3, Stint.of(10, TimeUnit.NANOSECONDS))).setClock(clock::get));
 
     Assert.assertTrue(bucket.allowed(3L));
     clock.set(3);
@@ -140,7 +140,7 @@ public class TokenBucketTest {
     AtomicLong clock = new AtomicLong(Long.MAX_VALUE);
     TokenBucket<Void, Long> bucket = new TokenBucket<>(
       new BucketConfiguration<Void, Long>(0, input -> InherentBucketKey.root(), (key, input) -> input,
-      key -> new WholeNumberPolicy(1, 1, Stint.of(2, TimeUnit.NANOSECONDS))).setClock(clock::get));
+        key -> new WholeNumberPolicy(1, 1, Stint.of(2, TimeUnit.NANOSECONDS))).setClock(clock::get));
 
     Assert.assertTrue(bucket.allowed(1L));
     Assert.assertEquals(clock.incrementAndGet(), Long.MIN_VALUE);
@@ -188,7 +188,7 @@ public class TokenBucketTest {
     AtomicLong clock = new AtomicLong();
     TokenBucket<Void, Long> bucket = new TokenBucket<>(
       new BucketConfiguration<Void, Long>(0, input -> InherentBucketKey.root(), (key, input) -> input,
-      key -> new WholeNumberPolicy(Long.MAX_VALUE, Long.MAX_VALUE, Stint.of(2, TimeUnit.NANOSECONDS))).setClock(clock::get));
+        key -> new WholeNumberPolicy(Long.MAX_VALUE, Long.MAX_VALUE, Stint.of(2, TimeUnit.NANOSECONDS))).setClock(clock::get));
 
     Assert.assertTrue(bucket.allowed(Long.MAX_VALUE));
     clock.set(1);
@@ -199,7 +199,7 @@ public class TokenBucketTest {
 
     TokenBucket<Void, Long> slowBucket = new TokenBucket<>(
       new BucketConfiguration<Void, Long>(0, input -> InherentBucketKey.root(), (key, input) -> input,
-      key -> new WholeNumberPolicy(Long.MAX_VALUE, Long.MAX_VALUE, Stint.of(Long.MAX_VALUE, TimeUnit.DAYS))).setClock(clock::get));
+        key -> new WholeNumberPolicy(Long.MAX_VALUE, Long.MAX_VALUE, Stint.of(Long.MAX_VALUE, TimeUnit.DAYS))).setClock(clock::get));
 
     Assert.assertTrue(slowBucket.allowed(Long.MAX_VALUE));
     clock.set(Long.MAX_VALUE);
@@ -250,10 +250,10 @@ public class TokenBucketTest {
     List<BucketKey<String, ?>> configured = new ArrayList<>();
     TokenBucket<String, InherentBucketKey<String>> bucket = new TokenBucket<>(
       new BucketConfiguration<>(2, key -> key, (key, input) -> 1, key -> {
-      configured.add(key);
+        configured.add(key);
 
-      return ONE_TOKEN;
-    }));
+        return ONE_TOKEN;
+      }));
     InherentBucketKey<String> tenant = InherentBucketKey.of("tenant");
     InherentBucketKey<String> principal = InherentBucketKey.of("tenant", "principal");
 
@@ -270,12 +270,12 @@ public class TokenBucketTest {
 
     TokenBucket<String, InherentBucketKey<String>> bucket = new TokenBucket<>(
       new BucketConfiguration<>(1, key -> key, (key, input) -> 1, key -> {
-      if (key.equals(InherentBucketKey.of("error"))) {
-        throw new IllegalStateException("Policy unavailable");
-      }
+        if (key.equals(InherentBucketKey.of("error"))) {
+          throw new IllegalStateException("Policy unavailable");
+        }
 
-      return key.equals(InherentBucketKey.of("known")) ? ONE_TOKEN : null;
-    }));
+        return key.equals(InherentBucketKey.of("known")) ? ONE_TOKEN : null;
+      }));
 
     Assert.assertFalse(bucket.allowed(null));
     Assert.assertThrows(IllegalStateException.class, () -> bucket.allowed(InherentBucketKey.of("error")));
@@ -289,10 +289,10 @@ public class TokenBucketTest {
     AtomicInteger configured = new AtomicInteger();
     TokenBucket<String, String> bucket = new TokenBucket<>(
       new BucketConfiguration<>(2, principal -> InherentBucketKey.of("tenant", principal), (key, input) -> 1, key -> {
-      configured.incrementAndGet();
+        configured.incrementAndGet();
 
-      return new WholeNumberPolicy(5, 0, ONE_SECOND);
-    }));
+        return new WholeNumberPolicy(5, 0, ONE_SECOND);
+      }));
     CountDownLatch start = new CountDownLatch(1);
     List<Future<Boolean>> results = new ArrayList<>();
 
@@ -407,12 +407,12 @@ public class TokenBucketTest {
     BucketPolicy sharedRoot = new WholeNumberPolicy(3, 3, Stint.of(30, TimeUnit.NANOSECONDS));
     TokenBucket<String, InherentBucketKey<String>> bucket = new TokenBucket<>(
       new BucketConfiguration<String, InherentBucketKey<String>>(8, key -> key, (key, input) -> 1, key -> ONE_TOKEN).setSharedFactory(key -> {
-      if (key.equals(InherentBucketKey.root())) {
-        return sharedRoot;
-      }
+        if (key.equals(InherentBucketKey.root())) {
+          return sharedRoot;
+        }
 
-      return (key.segments().size() == 1) ? sharedTenant : null;
-    }).setClock(clock::get));
+        return (key.segments().size() == 1) ? sharedTenant : null;
+      }).setClock(clock::get));
     InherentBucketKey<String> first = InherentBucketKey.of("tenant", "first");
     InherentBucketKey<String> second = InherentBucketKey.of("tenant", "second");
     InherentBucketKey<String> third = InherentBucketKey.of("tenant", "third");
@@ -434,8 +434,8 @@ public class TokenBucketTest {
     InherentBucketKey<String> key = InherentBucketKey.of("tenant", "principal");
     TokenBucket<String, Long> bucket = new TokenBucket<>(new BucketConfiguration<String, Long>(2, input -> key, (selected, input) -> input,
       selected -> UnlimitedBucketPolicy.instance()).setSharedFactory(prefix -> UnlimitedBucketPolicy.instance()).setClock(() -> {
-        throw new AssertionError("Unlimited admission and reclamation do not need the clock");
-      }));
+      throw new AssertionError("Unlimited admission and reclamation do not need the clock");
+    }));
 
     Assert.assertThrows(IllegalArgumentException.class, () -> bucket.allowed(-1L));
     Assert.assertTrue(bucket.allowed(Long.MAX_VALUE));
@@ -455,7 +455,7 @@ public class TokenBucketTest {
     WholeNumberPolicy secondPolicy = new WholeNumberPolicy(2, 0, ONE_SECOND);
     TokenBucket<String, Request> bucket = new TokenBucket<>(
       new BucketConfiguration<String, Request>(3, Request::path, (key, request) -> request.cost(),
-      key -> UnlimitedBucketPolicy.instance()).setSharedFactory(prefix -> {
+        key -> UnlimitedBucketPolicy.instance()).setSharedFactory(prefix -> {
         if (prefix.equals(InherentBucketKey.root())) {
           return rootPolicy;
         }
@@ -485,7 +485,7 @@ public class TokenBucketTest {
     InherentBucketKey<String> admitted = InherentBucketKey.of("admitted");
     TokenBucket<String, InherentBucketKey<String>> bucket = new TokenBucket<>(
       new BucketConfiguration<String, InherentBucketKey<String>>(2, key -> key, (key, input) -> 1,
-      key -> key.equals(direct) ? RejectedBucketPolicy.instance() : key.equals(legacy) ? null : UnlimitedBucketPolicy.instance()).setSharedFactory(prefix -> {
+        key -> key.equals(direct) ? RejectedBucketPolicy.instance() : key.equals(legacy) ? null : UnlimitedBucketPolicy.instance()).setSharedFactory(prefix -> {
         if (prefix.equals(InherentBucketKey.root())) {
           return new WholeNumberPolicy(1, 0, ONE_SECOND);
         }
@@ -506,10 +506,10 @@ public class TokenBucketTest {
 
     TokenBucket<String, InherentBucketKey<String>> bucket = new TokenBucket<>(
       new BucketConfiguration<String, InherentBucketKey<String>>(0, key -> key, (key, input) -> 0, key -> {
-      throw new AssertionError("A rejected root rules out every target");
-    }).setSharedFactory(prefix -> RejectedBucketPolicy.instance()).setClock(() -> {
-      throw new AssertionError("A rejected policy has no balance to initialize");
-    }));
+        throw new AssertionError("A rejected root rules out every target");
+      }).setSharedFactory(prefix -> RejectedBucketPolicy.instance()).setClock(() -> {
+        throw new AssertionError("A rejected policy has no balance to initialize");
+      }));
     BucketDecision rejected = new BucketDecision(DecisionOutcome.KEY_REJECTED, -1, -1);
 
     Assert.assertEquals(bucket.tryConsume(InherentBucketKey.root()), rejected);
@@ -578,21 +578,21 @@ public class TokenBucketTest {
     BucketPolicy policy = new WholeNumberPolicy(1, 1, ONE_SECOND);
     TokenBucket<String, Long> bucket = new TokenBucket<>(
       new BucketConfiguration<String, Long>(1, input -> key, (selected, input) -> input, selected -> policy).setClock(() -> {
-      if (Thread.currentThread().getName().equals("quorum-bucket-reclaim-test") && (firstRead.getAndIncrement() == 0)) {
-        reading.countDown();
-        try {
-          if (!proceed.await(5, TimeUnit.SECONDS)) {
-            throw new AssertionError("Timed out waiting for reclamation");
+        if (Thread.currentThread().getName().equals("quorum-bucket-reclaim-test") && (firstRead.getAndIncrement() == 0)) {
+          reading.countDown();
+          try {
+            if (!proceed.await(5, TimeUnit.SECONDS)) {
+              throw new AssertionError("Timed out waiting for reclamation");
+            }
+          } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+
+            throw new AssertionError(interrupted);
           }
-        } catch (InterruptedException interrupted) {
-          Thread.currentThread().interrupt();
-
-          throw new AssertionError(interrupted);
         }
-      }
 
-      return 0;
-    }));
+        return 0;
+      }));
 
     Assert.assertTrue(bucket.allowed(0L));
     try (ExecutorService executor = Executors.newSingleThreadExecutor(Thread.ofPlatform().name("quorum-bucket-reclaim-test").daemon().factory())) {
@@ -650,7 +650,7 @@ public class TokenBucketTest {
     Assert.assertTrue(bucket.removeIfFull(tenant));
   }
 
-  private record Request (InherentBucketKey<String> path, long cost) {
+  private record Request(InherentBucketKey<String> path, long cost) {
 
   }
 }

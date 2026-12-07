@@ -33,6 +33,7 @@
 package org.smallmind.bayeux.oumuamua.server.spi.meta;
 
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import org.smallmind.bayeux.oumuamua.server.api.Packet;
@@ -77,8 +78,9 @@ public class MetaConnectTest {
     Mockito.when(session.getId()).thenReturn("alice");
     Mockito.when(session.getState()).thenReturn(SessionState.CONNECTED);
     Mockito.when(session.isLongPolling()).thenReturn(false);
+    Mockito.when(session.getMaxLongPollQueueSize()).thenReturn(1000);
     Mockito.when(protocol.getTransportNames()).thenReturn(new String[] {"websocket"});
-    Mockito.when(protocol.getLongPollTimeoutMilliseconds()).thenReturn(0L);
+    Mockito.when(protocol.getLongPollWindowMilliseconds()).thenReturn(0L);
   }
 
   private Message<OrthodoxValue> request () {
@@ -91,6 +93,15 @@ public class MetaConnectTest {
     request.put(Message.CONNECTION_TYPE, "websocket");
 
     return request;
+  }
+
+  private Packet<OrthodoxValue> deliveryPacket (String channel) {
+
+    Message<OrthodoxValue> deliveryMessage = codec.create();
+
+    deliveryMessage.put(Message.CHANNEL, channel);
+
+    return new Packet<>(PacketType.DELIVERY, "publisher", DefaultRoute.CONNECT_ROUTE, deliveryMessage);
   }
 
   public void testMismatchedSessionIdProducesHandshakeRequired ()
@@ -365,5 +376,297 @@ public class MetaConnectTest {
 
     Mockito.verify(session, Mockito.atLeastOnce()).poll(timeoutCaptor.capture(), Mockito.eq(TimeUnit.MILLISECONDS));
     Assert.assertEquals(timeoutCaptor.getAllValues().get(0).longValue(), 50L);
+  }
+
+  public void testLongPollingRespondsAtOnceWhenHeldLongerThanTheWindow ()
+    throws Exception {
+
+    AtomicInteger pollCount = new AtomicInteger(0);
+    Packet<OrthodoxValue> queuedPacket = deliveryPacket("/foo");
+
+    Mockito.when(session.isLongPolling()).thenReturn(true);
+    Mockito.when(server.getSessionConnectionIntervalMilliseconds()).thenReturn(30000L);
+    Mockito.when(protocol.getLongPollWindowMilliseconds()).thenReturn(50L);
+    Mockito.when(session.poll(Mockito.anyLong(), Mockito.any())).thenAnswer(invocation -> {
+      if (pollCount.getAndIncrement() == 0) {
+        // the connect sits idle for longer than the window before its first message arrives
+        Thread.sleep(150);
+
+        return queuedPacket;
+      }
+
+      return null;
+    });
+
+    Packet<OrthodoxValue> packet = Meta.CONNECT.process(protocol, DefaultRoute.CONNECT_ROUTE, server, session, request());
+
+    ArgumentCaptor<Long> timeoutCaptor = ArgumentCaptor.forClass(Long.class);
+
+    Mockito.verify(session, Mockito.times(2)).poll(timeoutCaptor.capture(), Mockito.eq(TimeUnit.MILLISECONDS));
+    Assert.assertEquals(timeoutCaptor.getAllValues().get(0).longValue(), 30000L);
+    Assert.assertEquals(timeoutCaptor.getAllValues().get(1).longValue(), 0L);
+    Assert.assertEquals(packet.getMessages().length, 2);
+    Assert.assertSame(packet.getMessages()[1], queuedPacket.getMessages()[0]);
+  }
+
+  public void testLongPollingHoldsOnlyForTheRemainderOfTheWindow ()
+    throws Exception {
+
+    AtomicInteger pollCount = new AtomicInteger(0);
+    Packet<OrthodoxValue> queuedPacket = deliveryPacket("/foo");
+
+    Mockito.when(session.isLongPolling()).thenReturn(true);
+    Mockito.when(server.getSessionConnectionIntervalMilliseconds()).thenReturn(30000L);
+    Mockito.when(protocol.getLongPollWindowMilliseconds()).thenReturn(5000L);
+    Mockito.when(session.poll(Mockito.anyLong(), Mockito.any())).thenAnswer(invocation -> {
+      if (pollCount.getAndIncrement() == 0) {
+        // the connect has used up part of the window by the time its first message arrives
+        Thread.sleep(300);
+
+        return queuedPacket;
+      }
+
+      Mockito.when(session.getState()).thenReturn(SessionState.DISCONNECTED);
+
+      return null;
+    });
+
+    Meta.CONNECT.process(protocol, DefaultRoute.CONNECT_ROUTE, server, session, request());
+
+    ArgumentCaptor<Long> timeoutCaptor = ArgumentCaptor.forClass(Long.class);
+
+    Mockito.verify(session, Mockito.times(2)).poll(timeoutCaptor.capture(), Mockito.eq(TimeUnit.MILLISECONDS));
+    Assert.assertTrue(timeoutCaptor.getAllValues().get(1) > 4000L, "Expected the rest of the window, but was " + timeoutCaptor.getAllValues().get(1));
+    Assert.assertTrue(timeoutCaptor.getAllValues().get(1) <= 4750L, "Expected the window less the time already held, but was " + timeoutCaptor.getAllValues().get(1));
+  }
+
+  public void testLongPollingHoldsForTheWholeWindowWhenMessagesAreAlreadyQueued ()
+    throws Exception {
+
+    AtomicInteger pollCount = new AtomicInteger(0);
+    Packet<OrthodoxValue> queuedPacket = deliveryPacket("/foo");
+
+    Mockito.when(session.isLongPolling()).thenReturn(true);
+    Mockito.when(server.getSessionConnectionIntervalMilliseconds()).thenReturn(30000L);
+    Mockito.when(protocol.getLongPollWindowMilliseconds()).thenReturn(5000L);
+    Mockito.when(session.poll(Mockito.anyLong(), Mockito.any())).thenAnswer(invocation -> {
+      if (pollCount.getAndIncrement() == 0) {
+
+        return queuedPacket;
+      }
+
+      Mockito.when(session.getState()).thenReturn(SessionState.DISCONNECTED);
+
+      return null;
+    });
+
+    Meta.CONNECT.process(protocol, DefaultRoute.CONNECT_ROUTE, server, session, request());
+
+    ArgumentCaptor<Long> timeoutCaptor = ArgumentCaptor.forClass(Long.class);
+
+    Mockito.verify(session, Mockito.times(2)).poll(timeoutCaptor.capture(), Mockito.eq(TimeUnit.MILLISECONDS));
+    Assert.assertTrue(timeoutCaptor.getAllValues().get(1) > 4000L, "Expected close to the whole window, but was " + timeoutCaptor.getAllValues().get(1));
+    Assert.assertTrue(timeoutCaptor.getAllValues().get(1) <= 5000L, "Expected no more than the window, but was " + timeoutCaptor.getAllValues().get(1));
+  }
+
+  public void testLongPollingTakesEverythingQueuedOnceTheWindowHasPassed ()
+    throws Exception {
+
+    AtomicInteger pollCount = new AtomicInteger(0);
+    Packet<OrthodoxValue> firstPacket = deliveryPacket("/foo");
+    Packet<OrthodoxValue> secondPacket = deliveryPacket("/bar");
+    Packet<OrthodoxValue> thirdPacket = deliveryPacket("/baz");
+
+    Mockito.when(session.isLongPolling()).thenReturn(true);
+    Mockito.when(server.getSessionConnectionIntervalMilliseconds()).thenReturn(30000L);
+    Mockito.when(protocol.getLongPollWindowMilliseconds()).thenReturn(50L);
+    Mockito.when(session.poll(Mockito.anyLong(), Mockito.any())).thenAnswer(invocation -> {
+
+      int pollIndex = pollCount.getAndIncrement();
+
+      if (pollIndex == 0) {
+        // the connect sits idle for longer than the window before its first message arrives
+        Thread.sleep(150);
+
+        return firstPacket;
+      } else if (pollIndex == 1) {
+
+        return secondPacket;
+      } else if (pollIndex == 2) {
+
+        return thirdPacket;
+      }
+
+      return null;
+    });
+
+    Packet<OrthodoxValue> packet = Meta.CONNECT.process(protocol, DefaultRoute.CONNECT_ROUTE, server, session, request());
+
+    ArgumentCaptor<Long> timeoutCaptor = ArgumentCaptor.forClass(Long.class);
+
+    Mockito.verify(session, Mockito.times(4)).poll(timeoutCaptor.capture(), Mockito.eq(TimeUnit.MILLISECONDS));
+    Assert.assertEquals(timeoutCaptor.getAllValues().get(1).longValue(), 0L);
+    Assert.assertEquals(timeoutCaptor.getAllValues().get(2).longValue(), 0L);
+    Assert.assertEquals(timeoutCaptor.getAllValues().get(3).longValue(), 0L);
+    Assert.assertEquals(packet.getMessages().length, 4);
+    Assert.assertSame(packet.getMessages()[1], firstPacket.getMessages()[0]);
+    Assert.assertSame(packet.getMessages()[2], secondPacket.getMessages()[0]);
+    Assert.assertSame(packet.getMessages()[3], thirdPacket.getMessages()[0]);
+  }
+
+  public void testLongPollingZeroAdviceTimeoutTakesEverythingQueued ()
+    throws Exception {
+
+    Packet<OrthodoxValue> firstPacket = deliveryPacket("/foo");
+    Packet<OrthodoxValue> secondPacket = deliveryPacket("/bar");
+
+    Mockito.when(session.isLongPolling()).thenReturn(true);
+    Mockito.when(server.getSessionConnectionIntervalMilliseconds()).thenReturn(30000L);
+    Mockito.when(protocol.getLongPollWindowMilliseconds()).thenReturn(5000L);
+    Mockito.when(session.poll(Mockito.anyLong(), Mockito.any())).thenReturn(firstPacket, secondPacket, (Packet<OrthodoxValue>)null);
+
+    Message<OrthodoxValue> request = request();
+
+    request.put(Message.ADVICE, factory.objectValue().put(Advice.TIMEOUT.getField(), 0L));
+
+    Packet<OrthodoxValue> packet = Meta.CONNECT.process(protocol, DefaultRoute.CONNECT_ROUTE, server, session, request);
+
+    Mockito.verify(session, Mockito.times(3)).poll(0L, TimeUnit.MILLISECONDS);
+    Assert.assertEquals(packet.getMessages().length, 3);
+    Assert.assertSame(packet.getMessages()[1], firstPacket.getMessages()[0]);
+    Assert.assertSame(packet.getMessages()[2], secondPacket.getMessages()[0]);
+  }
+
+  public void testLongPollingTakesNoMoreQueuedPacketsThanTheQueueCanHold ()
+    throws Exception {
+
+    AtomicInteger pollCount = new AtomicInteger(0);
+
+    Mockito.when(session.isLongPolling()).thenReturn(true);
+    Mockito.when(session.getMaxLongPollQueueSize()).thenReturn(2);
+    Mockito.when(server.getSessionConnectionIntervalMilliseconds()).thenReturn(30000L);
+    Mockito.when(protocol.getLongPollWindowMilliseconds()).thenReturn(50L);
+    Mockito.when(session.poll(Mockito.anyLong(), Mockito.any())).thenAnswer(invocation -> {
+
+      int pollIndex = pollCount.getAndIncrement();
+
+      if (pollIndex == 0) {
+        // the connect sits idle for longer than the window before its first message arrives
+        Thread.sleep(150);
+      } else if (pollIndex > 10) {
+        throw new IllegalStateException("The queue was polled without bound");
+      }
+
+      // the queue is refilled as fast as it is emptied
+      return deliveryPacket("/foo/" + pollIndex);
+    });
+
+    Packet<OrthodoxValue> packet = Meta.CONNECT.process(protocol, DefaultRoute.CONNECT_ROUTE, server, session, request());
+
+    ArgumentCaptor<Long> timeoutCaptor = ArgumentCaptor.forClass(Long.class);
+
+    Mockito.verify(session, Mockito.times(3)).poll(timeoutCaptor.capture(), Mockito.eq(TimeUnit.MILLISECONDS));
+    Assert.assertEquals(timeoutCaptor.getAllValues().get(1).longValue(), 0L);
+    Assert.assertEquals(timeoutCaptor.getAllValues().get(2).longValue(), 0L);
+    Assert.assertEquals(packet.getMessages().length, 4);
+  }
+
+  public void testLongPollingStopsTakingQueuedPacketsWhenSessionLeavesConnectedState ()
+    throws Exception {
+
+    AtomicInteger pollCount = new AtomicInteger(0);
+    Packet<OrthodoxValue> firstPacket = deliveryPacket("/foo");
+    Packet<OrthodoxValue> secondPacket = deliveryPacket("/bar");
+
+    Mockito.when(session.isLongPolling()).thenReturn(true);
+    Mockito.when(server.getSessionConnectionIntervalMilliseconds()).thenReturn(30000L);
+    Mockito.when(protocol.getLongPollWindowMilliseconds()).thenReturn(50L);
+    Mockito.when(session.poll(Mockito.anyLong(), Mockito.any())).thenAnswer(invocation -> {
+
+      int pollIndex = pollCount.getAndIncrement();
+
+      if (pollIndex == 0) {
+        // the connect sits idle for longer than the window before its first message arrives
+        Thread.sleep(150);
+
+        return firstPacket;
+      } else if (pollIndex == 1) {
+        Mockito.when(session.getState()).thenReturn(SessionState.DISCONNECTED);
+
+        return secondPacket;
+      }
+
+      return null;
+    });
+
+    Packet<OrthodoxValue> packet = Meta.CONNECT.process(protocol, DefaultRoute.CONNECT_ROUTE, server, session, request());
+
+    Mockito.verify(session, Mockito.times(2)).poll(Mockito.anyLong(), Mockito.eq(TimeUnit.MILLISECONDS));
+    Assert.assertEquals(packet.getMessages().length, 3);
+  }
+
+  public void testLongPollingAdviceTimeoutHoldsAnEmptyConnectFromItsArrival ()
+    throws Exception {
+
+    AtomicInteger pollCount = new AtomicInteger(0);
+
+    Mockito.when(session.isLongPolling()).thenReturn(true);
+    Mockito.when(server.getSessionConnectionIntervalMilliseconds()).thenReturn(30000L);
+    Mockito.when(protocol.getLongPollWindowMilliseconds()).thenReturn(50L);
+    Mockito.when(session.poll(Mockito.anyLong(), Mockito.any())).thenAnswer(invocation -> {
+      if (pollCount.getAndIncrement() > 0) {
+        Mockito.when(session.getState()).thenReturn(SessionState.DISCONNECTED);
+      }
+
+      return null;
+    });
+
+    Message<OrthodoxValue> request = request();
+
+    request.put(Message.ADVICE, factory.objectValue().put(Advice.TIMEOUT.getField(), 5000L));
+
+    Meta.CONNECT.process(protocol, DefaultRoute.CONNECT_ROUTE, server, session, request);
+
+    ArgumentCaptor<Long> timeoutCaptor = ArgumentCaptor.forClass(Long.class);
+
+    Mockito.verify(session, Mockito.times(2)).poll(timeoutCaptor.capture(), Mockito.eq(TimeUnit.MILLISECONDS));
+    Assert.assertEquals(timeoutCaptor.getAllValues().get(0).longValue(), 5000L);
+    Assert.assertTrue(timeoutCaptor.getAllValues().get(1) > 4000L, "Expected the rest of the advised timeout, but was " + timeoutCaptor.getAllValues().get(1));
+    Assert.assertTrue(timeoutCaptor.getAllValues().get(1) <= 5000L, "Expected no more than the advised timeout, but was " + timeoutCaptor.getAllValues().get(1));
+  }
+
+  public void testLongPollingAdviceTimeoutIsNotShortenedToTheWindowOnceMessagesArrive ()
+    throws Exception {
+
+    AtomicInteger pollCount = new AtomicInteger(0);
+    Packet<OrthodoxValue> queuedPacket = deliveryPacket("/foo");
+
+    Mockito.when(session.isLongPolling()).thenReturn(true);
+    Mockito.when(server.getSessionConnectionIntervalMilliseconds()).thenReturn(30000L);
+    Mockito.when(protocol.getLongPollWindowMilliseconds()).thenReturn(50L);
+    Mockito.when(session.poll(Mockito.anyLong(), Mockito.any())).thenAnswer(invocation -> {
+      if (pollCount.getAndIncrement() == 0) {
+        // longer than the protocol's window, shorter than the advised timeout
+        Thread.sleep(300);
+
+        return queuedPacket;
+      }
+
+      Mockito.when(session.getState()).thenReturn(SessionState.DISCONNECTED);
+
+      return null;
+    });
+
+    Message<OrthodoxValue> request = request();
+
+    request.put(Message.ADVICE, factory.objectValue().put(Advice.TIMEOUT.getField(), 5000L));
+
+    Meta.CONNECT.process(protocol, DefaultRoute.CONNECT_ROUTE, server, session, request);
+
+    ArgumentCaptor<Long> timeoutCaptor = ArgumentCaptor.forClass(Long.class);
+
+    Mockito.verify(session, Mockito.times(2)).poll(timeoutCaptor.capture(), Mockito.eq(TimeUnit.MILLISECONDS));
+    Assert.assertTrue(timeoutCaptor.getAllValues().get(1) > 4000L, "Expected the rest of the advised timeout, but was " + timeoutCaptor.getAllValues().get(1));
+    Assert.assertTrue(timeoutCaptor.getAllValues().get(1) <= 4750L, "Expected the advised timeout less the time already held, but was " + timeoutCaptor.getAllValues().get(1));
   }
 }

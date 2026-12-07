@@ -266,7 +266,7 @@ public class EncryptionUtility {
    * @param algorithm the asymmetric algorithm for which to generate a key pair
    * @param keySize   the key size in bits
    * @return a freshly generated {@link KeyPair}
-   * @throws NoSuchAlgorithmException if the algorithm is not available in the current security environment
+   * @throws NoSuchAlgorithmException  if the algorithm is not available in the current security environment
    * @throws InvalidParameterException if the key size is not supported by the algorithm
    */
   public static KeyPair generateKeyPair (AsymmetricAlgorithm algorithm, int keySize)

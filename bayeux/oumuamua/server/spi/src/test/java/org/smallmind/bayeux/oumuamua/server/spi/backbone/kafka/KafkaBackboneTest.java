@@ -40,11 +40,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.apache.kafka.clients.consumer.OffsetCommitCallback;
 import org.apache.kafka.clients.producer.Callback;
 import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerRecord;
@@ -64,9 +66,13 @@ import org.smallmind.bayeux.oumuamua.server.spi.json.orthodox.OrthodoxCodec;
 import org.smallmind.bayeux.oumuamua.server.spi.json.orthodox.OrthodoxMessage;
 import org.smallmind.bayeux.oumuamua.server.spi.json.orthodox.OrthodoxValue;
 import org.smallmind.bayeux.oumuamua.server.spi.json.orthodox.OrthodoxValueFactory;
+import org.smallmind.kafka.utility.KafkaAcknowledgment;
+import org.smallmind.kafka.utility.KafkaCompressionType;
 import org.smallmind.kafka.utility.KafkaConnectionException;
 import org.smallmind.kafka.utility.KafkaConnector;
+import org.smallmind.kafka.utility.KafkaConsumerConfiguration;
 import org.smallmind.kafka.utility.KafkaGroupProtocol;
+import org.smallmind.kafka.utility.KafkaProducerConfiguration;
 import org.smallmind.kafka.utility.KafkaServer;
 import org.smallmind.nutsnbolts.context.PerApplicationContext;
 import org.smallmind.nutsnbolts.lang.PerApplicationDataManager;
@@ -126,6 +132,27 @@ public class KafkaBackboneTest {
     }
   }
 
+  private static void assertNothingSet (KafkaProducerConfiguration producerConfiguration) {
+
+    Assert.assertNotNull(producerConfiguration, "the connector must be handed a producer configuration");
+    Assert.assertEquals(producerConfiguration.getAcknowledgment(), KafkaAcknowledgment.NONE);
+    Assert.assertEquals(producerConfiguration.getCompressionType(), KafkaCompressionType.NONE);
+    Assert.assertEquals(producerConfiguration.getLingerMilliseconds(), 0L);
+    Assert.assertEquals(producerConfiguration.getBatchSizeBytes(), 16384);
+    Assert.assertEquals(producerConfiguration.getDeliveryTimeoutMilliseconds(), 500);
+    Assert.assertEquals(producerConfiguration.getRequestTimeoutMilliseconds(), 500);
+  }
+
+  private static void assertNothingSet (KafkaConsumerConfiguration consumerConfiguration) {
+
+    Assert.assertNotNull(consumerConfiguration, "the connector must be handed a consumer configuration");
+    Assert.assertEquals(consumerConfiguration.getGroupProtocol(), KafkaGroupProtocol.CLASSIC);
+    Assert.assertTrue(consumerConfiguration.isDynamic(), "a consumer configuration on which nothing has been set must be dynamic");
+    Assert.assertEquals(consumerConfiguration.getMaxPollRecords(), 500);
+    Assert.assertEquals(consumerConfiguration.getFetchMinBytes(), 1);
+    Assert.assertEquals(consumerConfiguration.getFetchMaxWaitMilliseconds(), 500);
+  }
+
   @BeforeMethod
   public void beforeMethod () {
 
@@ -140,8 +167,8 @@ public class KafkaBackboneTest {
     mockedConnector = Mockito.mockConstruction(KafkaConnector.class, (mock, ctx) -> {
       Mockito.when(mock.check(Mockito.anyInt())).thenReturn(mock);
       Mockito.when(mock.getBoostrapServers()).thenReturn("localhost:9094");
-      Mockito.when(mock.createProducer(Mockito.anyString())).thenReturn(producer);
-      Mockito.when(mock.createConsumer(Mockito.any(KafkaGroupProtocol.class), Mockito.anyString(), Mockito.anyString(), Mockito.anyString(), Mockito.anyBoolean(), Mockito.<String>any())).thenReturn(consumer);
+      Mockito.when(mock.createProducer(Mockito.anyString(), Mockito.any(KafkaProducerConfiguration.class))).thenReturn(producer);
+      Mockito.when(mock.createConsumer(Mockito.any(KafkaConsumerConfiguration.class), Mockito.anyString(), Mockito.anyString(), Mockito.anyString(), Mockito.<String>any())).thenReturn(consumer);
     });
   }
 
@@ -169,7 +196,13 @@ public class KafkaBackboneTest {
   private KafkaBackbone<OrthodoxValue> createBackbone (int concurrencyLimit, PerApplicationScope perApplicationScope)
     throws Exception {
 
-    return new KafkaBackbone<>(NODE_NAME, concurrencyLimit, 5, null, KafkaGroupProtocol.CLASSIC, true, TOPIC, perApplicationScope, new KafkaServer("localhost", 9094));
+    return new KafkaBackbone<>(NODE_NAME, concurrencyLimit, 5, null, TOPIC, perApplicationScope, new KafkaServer("localhost", 9094));
+  }
+
+  private KafkaBackbone<OrthodoxValue> createBackbone (int concurrencyLimit, PerApplicationScope perApplicationScope, KafkaProducerConfiguration producerConfiguration, KafkaConsumerConfiguration consumerConfiguration)
+    throws Exception {
+
+    return new KafkaBackbone<>(NODE_NAME, concurrencyLimit, 5, null, TOPIC, perApplicationScope, producerConfiguration, consumerConfiguration, new KafkaServer("localhost", 9094));
   }
 
   private Packet<OrthodoxValue> makePacket ()
@@ -206,8 +239,6 @@ public class KafkaBackboneTest {
       1,
       SHORT_GRACE_PERIOD_SECONDS,
       null,
-      KafkaGroupProtocol.CLASSIC,
-      true,
       "unit-test-topic",
       null,
       new KafkaServer("127.0.0.1", UNREACHABLE_PORT));
@@ -224,7 +255,95 @@ public class KafkaBackboneTest {
       KafkaConnector constructedConnector = mockedConnector.constructed().get(0);
 
       Mockito.verify(constructedConnector).check(5);
-      Mockito.verify(constructedConnector).createProducer("oumuamua-producer-" + TOPIC + "-" + NODE_NAME);
+      Mockito.verify(constructedConnector).createProducer(Mockito.eq("oumuamua-producer-" + TOPIC + "-" + NODE_NAME), Mockito.any(KafkaProducerConfiguration.class));
+    } finally {
+      backbone.shutDown();
+    }
+  }
+
+  // The backbone hands the connector the very configurations it was given: the producer configuration when the
+  // constructor opens the producer, the consumer configuration for the consumer of each worker.
+  public void testGivenConfigurationsAreHandedToTheConnector ()
+    throws Exception {
+
+    KafkaProducerConfiguration producerConfiguration = new KafkaProducerConfiguration();
+    KafkaConsumerConfiguration consumerConfiguration = new KafkaConsumerConfiguration();
+
+    Mockito.when(consumer.poll(Mockito.any())).thenAnswer(invocation -> {
+      Thread.sleep(50);
+      return ConsumerRecords.empty();
+    });
+
+    KafkaBackbone<OrthodoxValue> backbone = createBackbone(2, null, producerConfiguration, consumerConfiguration);
+
+    try {
+
+      KafkaConnector constructedConnector = mockedConnector.constructed().get(0);
+
+      Mockito.verify(constructedConnector).createProducer(Mockito.eq("oumuamua-producer-" + TOPIC + "-" + NODE_NAME), Mockito.same(producerConfiguration));
+
+      backbone.startUp(server);
+
+      Mockito.verify(constructedConnector).createConsumer(Mockito.same(consumerConfiguration), Mockito.eq(NODE_NAME + "-0"), Mockito.eq("oumuamua-consumer-0-" + TOPIC + "-" + NODE_NAME), Mockito.anyString(), Mockito.eq(PREFIXED_TOPIC));
+      Mockito.verify(constructedConnector).createConsumer(Mockito.same(consumerConfiguration), Mockito.eq(NODE_NAME + "-1"), Mockito.eq("oumuamua-consumer-1-" + TOPIC + "-" + NODE_NAME), Mockito.anyString(), Mockito.eq(PREFIXED_TOPIC));
+    } finally {
+      backbone.shutDown();
+    }
+  }
+
+  // The constructor that takes no configurations hands the connector configurations on which nothing has been set.
+  public void testConstructorWithoutConfigurationsHandsTheConnectorDefaultOnes ()
+    throws Exception {
+
+    ArgumentCaptor<KafkaProducerConfiguration> producerConfigurationCaptor = ArgumentCaptor.forClass(KafkaProducerConfiguration.class);
+    ArgumentCaptor<KafkaConsumerConfiguration> consumerConfigurationCaptor = ArgumentCaptor.forClass(KafkaConsumerConfiguration.class);
+
+    Mockito.when(consumer.poll(Mockito.any())).thenAnswer(invocation -> {
+      Thread.sleep(50);
+      return ConsumerRecords.empty();
+    });
+
+    KafkaBackbone<OrthodoxValue> backbone = new KafkaBackbone<>(NODE_NAME, 1, 5, null, TOPIC, null, new KafkaServer("localhost", 9094));
+
+    try {
+      backbone.startUp(server);
+
+      KafkaConnector constructedConnector = mockedConnector.constructed().get(0);
+
+      Mockito.verify(constructedConnector).createProducer(Mockito.anyString(), producerConfigurationCaptor.capture());
+      Mockito.verify(constructedConnector).createConsumer(consumerConfigurationCaptor.capture(), Mockito.anyString(), Mockito.anyString(), Mockito.anyString(), Mockito.<String>any());
+      assertNothingSet(producerConfigurationCaptor.getValue());
+      assertNothingSet(consumerConfigurationCaptor.getValue());
+    } finally {
+      backbone.shutDown();
+    }
+  }
+
+  // A null configuration is replaced by one on which nothing has been set before it reaches the connector.
+  public void testNullConfigurationsAreReplacedByDefaultOnes ()
+    throws Exception {
+
+    ArgumentCaptor<KafkaProducerConfiguration> producerConfigurationCaptor = ArgumentCaptor.forClass(KafkaProducerConfiguration.class);
+    ArgumentCaptor<KafkaConsumerConfiguration> consumerConfigurationCaptor = ArgumentCaptor.forClass(KafkaConsumerConfiguration.class);
+    KafkaProducerConfiguration missingProducerConfiguration = null;
+    KafkaConsumerConfiguration missingConsumerConfiguration = null;
+
+    Mockito.when(consumer.poll(Mockito.any())).thenAnswer(invocation -> {
+      Thread.sleep(50);
+      return ConsumerRecords.empty();
+    });
+
+    KafkaBackbone<OrthodoxValue> backbone = createBackbone(1, null, missingProducerConfiguration, missingConsumerConfiguration);
+
+    try {
+      backbone.startUp(server);
+
+      KafkaConnector constructedConnector = mockedConnector.constructed().get(0);
+
+      Mockito.verify(constructedConnector).createProducer(Mockito.anyString(), producerConfigurationCaptor.capture());
+      Mockito.verify(constructedConnector).createConsumer(consumerConfigurationCaptor.capture(), Mockito.anyString(), Mockito.anyString(), Mockito.anyString(), Mockito.<String>any());
+      assertNothingSet(producerConfigurationCaptor.getValue());
+      assertNothingSet(consumerConfigurationCaptor.getValue());
     } finally {
       backbone.shutDown();
     }
@@ -264,7 +383,7 @@ public class KafkaBackboneTest {
       KafkaConnector constructedConnector = mockedConnector.constructed().get(0);
 
       Mockito.verify(constructedConnector, Mockito.timeout(2000).times(1))
-        .createConsumer(Mockito.any(KafkaGroupProtocol.class), Mockito.anyString(), Mockito.anyString(), Mockito.anyString(), Mockito.anyBoolean(), Mockito.<String>any());
+        .createConsumer(Mockito.any(KafkaConsumerConfiguration.class), Mockito.anyString(), Mockito.anyString(), Mockito.anyString(), Mockito.<String>any());
     } finally {
       backbone.shutDown();
     }
@@ -304,7 +423,7 @@ public class KafkaBackboneTest {
 
       Assert.assertTrue(delivered.await(3, TimeUnit.SECONDS), "Expected remote packet to be delivered");
       Mockito.verify(server, Mockito.times(1)).deliver(Mockito.isNull(), Mockito.any(Packet.class), Mockito.eq(false));
-      Mockito.verify(consumer, Mockito.timeout(2000)).commitSync(Mockito.<Map<TopicPartition, OffsetAndMetadata>>any());
+      Mockito.verify(consumer, Mockito.timeout(2000)).commitAsync(Mockito.any(OffsetCommitCallback.class));
     } finally {
       backbone.shutDown();
     }
@@ -433,10 +552,100 @@ public class KafkaBackboneTest {
     try {
       backbone.startUp(server);
 
-      Mockito.verify(consumer, Mockito.timeout(2000)).commitSync(Mockito.<Map<TopicPartition, OffsetAndMetadata>>any());
+      Mockito.verify(consumer, Mockito.timeout(2000)).commitAsync(Mockito.any(OffsetCommitCallback.class));
       Mockito.verify(server, Mockito.never()).deliver(Mockito.any(), Mockito.any(Packet.class), Mockito.anyBoolean());
     } finally {
       backbone.shutDown();
+    }
+  }
+
+  // A batch is followed by one commit of the consumer's position, which neither names offsets nor waits on the broker,
+  // and a commit that succeeds is not made again while nothing more is delivered.
+  public void testWorkerCommitsItsPositionOnceAfterABatchWithoutWaitingOnTheBroker ()
+    throws Exception {
+
+    CapturingAppender appender = CapturingAppender.attach(KafkaBackbone.class, Level.WARN);
+
+    try {
+
+      List<ConsumerRecord<Long, byte[]>> firstList = new LinkedList<>();
+      List<ConsumerRecord<Long, byte[]>> secondList = new LinkedList<>();
+
+      firstList.add(new ConsumerRecord<>(PREFIXED_TOPIC, 0, 0, 0L, RecordUtility.serialize(REMOTE_NODE, makePacket())));
+      firstList.add(new ConsumerRecord<>(PREFIXED_TOPIC, 0, 1, 0L, RecordUtility.serialize(REMOTE_NODE, makePacket())));
+      secondList.add(new ConsumerRecord<>(PREFIXED_TOPIC, 1, 5, 0L, RecordUtility.serialize(REMOTE_NODE, makePacket())));
+
+      Map<TopicPartition, List<ConsumerRecord<Long, byte[]>>> map = new HashMap<>();
+
+      map.put(new TopicPartition(PREFIXED_TOPIC, 0), firstList);
+      map.put(new TopicPartition(PREFIXED_TOPIC, 1), secondList);
+
+      Mockito.doAnswer(invocation -> {
+        ((OffsetCommitCallback)invocation.getArgument(0)).onComplete(Collections.emptyMap(), null);
+
+        return null;
+      }).when(consumer).commitAsync(Mockito.any(OffsetCommitCallback.class));
+      Mockito.when(consumer.poll(Mockito.any())).thenReturn(new ConsumerRecords<>(map)).thenAnswer(invocation -> {
+        Thread.sleep(100);
+        return ConsumerRecords.empty();
+      });
+
+      KafkaBackbone<OrthodoxValue> backbone = createBackbone();
+
+      try {
+        backbone.startUp(server);
+
+        Mockito.verify(consumer, Mockito.timeout(2000).atLeast(4)).poll(Mockito.any());
+        Mockito.verify(consumer, Mockito.times(1)).commitAsync(Mockito.any(OffsetCommitCallback.class));
+        Mockito.verify(server, Mockito.times(3)).deliver(Mockito.isNull(), Mockito.any(Packet.class), Mockito.eq(false));
+        Mockito.verify(consumer, Mockito.never()).commitAsync(Mockito.<Map<TopicPartition, OffsetAndMetadata>>any(), Mockito.any(OffsetCommitCallback.class));
+        Mockito.verify(consumer, Mockito.never()).commitSync(Mockito.<Map<TopicPartition, OffsetAndMetadata>>any());
+        Assert.assertEquals(appender.size(), 0, "a commit that succeeds is expected to log no warning, saw " + appender.getRecords());
+      } finally {
+        backbone.shutDown();
+      }
+    } finally {
+      CapturingAppender.release(KafkaBackbone.class);
+    }
+  }
+
+  // A commit reported as failed is logged at WARN and made again after the next poll, though that poll returns nothing,
+  // and the worker keeps its consumer.
+  public void testWorkerLogsAtWarnAndCommitsAgainWhenACommitFails ()
+    throws Exception {
+
+    AtomicInteger commitCount = new AtomicInteger(0);
+    RuntimeException commitFailure = new RuntimeException("simulated commit failure");
+    CapturingAppender appender = CapturingAppender.attach(KafkaBackbone.class, Level.WARN);
+
+    try {
+      Mockito.doAnswer(invocation -> {
+        ((OffsetCommitCallback)invocation.getArgument(0)).onComplete(Collections.emptyMap(), (commitCount.getAndIncrement() == 0) ? commitFailure : null);
+
+        return null;
+      }).when(consumer).commitAsync(Mockito.any(OffsetCommitCallback.class));
+      Mockito.when(consumer.poll(Mockito.any())).thenReturn(recordsFromBytes(RecordUtility.serialize(REMOTE_NODE, makePacket()))).thenAnswer(invocation -> {
+        Thread.sleep(100);
+        return ConsumerRecords.empty();
+      });
+
+      KafkaBackbone<OrthodoxValue> backbone = createBackbone();
+
+      try {
+        backbone.startUp(server);
+
+        Mockito.verify(consumer, Mockito.timeout(2000).atLeast(4)).poll(Mockito.any());
+        Mockito.verify(consumer, Mockito.times(2)).commitAsync(Mockito.any(OffsetCommitCallback.class));
+        Assert.assertEquals(appender.size(), 1, "the commit failure is expected to be logged exactly once, saw " + appender.getRecords());
+        Assert.assertEquals(appender.getRecords().get(0).getLevel(), Level.WARN);
+        Assert.assertSame(appender.getRecords().get(0).getThrown(), commitFailure, "the logged record must carry the commit's exception");
+        Mockito.verify(mockedConnector.constructed().get(0), Mockito.times(1))
+          .createConsumer(Mockito.any(KafkaConsumerConfiguration.class), Mockito.anyString(), Mockito.anyString(), Mockito.anyString(), Mockito.<String>any());
+      } finally {
+        backbone.shutDown();
+      }
+    } finally {
+      CapturingAppender.release(KafkaBackbone.class);
     }
   }
 
@@ -458,7 +667,7 @@ public class KafkaBackboneTest {
       KafkaConnector constructedConnector = mockedConnector.constructed().get(0);
 
       Mockito.verify(constructedConnector, Mockito.timeout(2000).times(2))
-        .createConsumer(Mockito.any(KafkaGroupProtocol.class), Mockito.anyString(), Mockito.anyString(), Mockito.anyString(), Mockito.anyBoolean(), Mockito.<String>any());
+        .createConsumer(Mockito.any(KafkaConsumerConfiguration.class), Mockito.anyString(), Mockito.anyString(), Mockito.anyString(), Mockito.<String>any());
       Mockito.verify(consumer, Mockito.atLeastOnce()).unsubscribe();
       Mockito.verify(consumer, Mockito.atLeastOnce()).close();
     } finally {
@@ -504,7 +713,7 @@ public class KafkaBackboneTest {
       KafkaConnector constructedConnector = mockedConnector.constructed().get(0);
 
       Mockito.verify(constructedConnector, Mockito.times(1))
-        .createConsumer(Mockito.any(KafkaGroupProtocol.class), Mockito.anyString(), Mockito.anyString(), Mockito.anyString(), Mockito.anyBoolean(), Mockito.<String>any());
+        .createConsumer(Mockito.any(KafkaConsumerConfiguration.class), Mockito.anyString(), Mockito.anyString(), Mockito.anyString(), Mockito.<String>any());
     } finally {
       backbone.shutDown();
     }

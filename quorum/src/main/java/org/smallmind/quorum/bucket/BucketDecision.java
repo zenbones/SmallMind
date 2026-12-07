@@ -45,28 +45,7 @@ package org.smallmind.quorum.bucket;
  *                        when there is no finite refill-based retry, and
  *                        {@link Long#MAX_VALUE} for delays beyond the representable range.
  */
-public record BucketDecision (BucketDecision.DecisionOutcome outcome, long remainingTokens, long retryAfterNanos) {
-
-  private static final BucketDecision ALLOWED_WITHOUT_BALANCE = new BucketDecision(DecisionOutcome.ALLOWED, -1, 0);
-  private static final BucketDecision RATE_LIMITED_WITHOUT_DETAILS = new BucketDecision(DecisionOutcome.RATE_LIMITED, -1, -1);
-
-  public static BucketDecision alwaysAllowed () {
-
-    return ALLOWED_WITHOUT_BALANCE;
-  }
-
-  public static BucketDecision rateLimited () {
-
-    return RATE_LIMITED_WITHOUT_DETAILS;
-  }
-
-  /**
-   * Returns whether the input was admitted and its cost charged to any applicable balances.
-   */
-  public boolean allowed () {
-
-    return outcome == DecisionOutcome.ALLOWED;
-  }
+public record BucketDecision(BucketDecision.DecisionOutcome outcome, long remainingTokens, long retryAfterNanos) {
 
   /**
    * The reason a token bucket admitted or denied an input.
@@ -97,5 +76,25 @@ public record BucketDecision (BucketDecision.DecisionOutcome outcome, long remai
      * Admitting the key would exceed the maximum number of child nodes.
      */
     NODE_LIMIT_REACHED
+  }
+  private static final BucketDecision ALLOWED_WITHOUT_BALANCE = new BucketDecision(DecisionOutcome.ALLOWED, -1, 0);
+  private static final BucketDecision RATE_LIMITED_WITHOUT_DETAILS = new BucketDecision(DecisionOutcome.RATE_LIMITED, -1, -1);
+
+  public static BucketDecision alwaysAllowed () {
+
+    return ALLOWED_WITHOUT_BALANCE;
+  }
+
+  public static BucketDecision rateLimited () {
+
+    return RATE_LIMITED_WITHOUT_DETAILS;
+  }
+
+  /**
+   * Returns whether the input was admitted and its cost charged to any applicable balances.
+   */
+  public boolean allowed () {
+
+    return outcome == DecisionOutcome.ALLOWED;
   }
 }

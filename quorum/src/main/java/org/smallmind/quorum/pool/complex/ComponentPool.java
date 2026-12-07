@@ -271,9 +271,9 @@ public class ComponentPool<C> extends Pool {
    * inside until the next shutdown. A start after a shutdown resolves the handed value again, on its own thread, so
    * a scope adopted at one start is not carried into the next.
    *
-   * @throws ComponentPoolException                      if any step in the startup sequence fails
+   * @throws ComponentPoolException                        if any step in the startup sequence fails
    * @throws org.smallmind.nutsnbolts.scope.ScopeException if a scope was given and a different scope is bound on the
-   *                                                      starting thread
+   *                                                       starting thread
    */
   public void startup ()
     throws ComponentPoolException {

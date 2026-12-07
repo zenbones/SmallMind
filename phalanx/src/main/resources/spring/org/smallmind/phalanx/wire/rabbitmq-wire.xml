@@ -56,15 +56,28 @@
     <constructor-arg index="11" name="perApplicationScope"><null/></constructor-arg>
   </bean>
 
+  <!--
+    The Kafka client configurations, shared by both Kafka transports. A property that is not set keeps its default,
+    and a transport declared without the producerConfiguration and consumerConfiguration arguments uses the defaults
+    for every property: a fire-and-forget producer, and consumers joining as dynamic members under the CLASSIC group
+    protocol.
+  -->
+  <bean id="kafkaProducerConfiguration" class="org.smallmind.kafka.utility.KafkaProducerConfiguration"/>
+
+  <bean id="kafkaConsumerConfiguration" class="org.smallmind.kafka.utility.KafkaConsumerConfiguration">
+    <property name="groupProtocol" value="CONSUMER"/>
+    <property name="dynamic" value="true"/>
+  </bean>
+
   <bean id="kafkaRequestTransport" class="org.smallmind.phalanx.wire.transport.kafka.KafkaRequestTransport" destroy-method="close">
     <constructor-arg index="0" name="nodeName" value="guid/host/pod"/>
     <constructor-arg index="1" name="signalCodec" ref="jsonSignalCodec"/>
     <constructor-arg index="2" name="concurrencyLimit" value="${wire.concurrency_limit}"/>
     <constructor-arg index="3" name="defaultTimeoutSeconds" value="${wire.default_timeout_seconds}"/>
     <constructor-arg index="4" name="startupGracePeriodSeconds" value="10"/>
-    <constructor-arg index="5" name="groupProtocol" value="CONSUMER"/>
-    <constructor-arg index="6" name="dynamicConsumers" value="true"/>
-    <constructor-arg index="7" name="perApplicationScope"><null/></constructor-arg>
+    <constructor-arg index="5" name="perApplicationScope"><null/></constructor-arg>
+    <constructor-arg index="6" name="producerConfiguration" ref="kafkaProducerConfiguration"/>
+    <constructor-arg index="7" name="consumerConfiguration" ref="kafkaConsumerConfiguration"/>
     <constructor-arg index="8" name="servers">
       <bean class="org.smallmind.kafka.utility.KafkaServerFactoryBean">
         <property name="serverPattern" value="localhost:9094"/>
@@ -80,9 +93,9 @@
     <constructor-arg index="3" name="signalCodec" ref="jsonSignalCodec"/>
     <constructor-arg index="4" name="concurrencyLimit" value="${wire.concurrency_limit}"/>
     <constructor-arg index="5" name="startupGracePeriodSeconds" value="10"/>
-    <constructor-arg index="6" name="groupProtocol" value="CONSUMER"/>
-    <constructor-arg index="7" name="dynamicConsumers" value="true"/>
-    <constructor-arg index="8" name="perApplicationScope"><null/></constructor-arg>
+    <constructor-arg index="6" name="perApplicationScope"><null/></constructor-arg>
+    <constructor-arg index="7" name="producerConfiguration" ref="kafkaProducerConfiguration"/>
+    <constructor-arg index="8" name="consumerConfiguration" ref="kafkaConsumerConfiguration"/>
     <constructor-arg index="9" name="servers">
       <bean class="org.smallmind.kafka.utility.KafkaServerFactoryBean">
         <property name="serverPattern" value="localhost:9094"/>

@@ -67,8 +67,9 @@ A much more linear code path than CometD::
 First-class support for high-volume streaming channels::
     A channel can be flagged `streaming`, either individually or via a
     pattern in `OumuamuaConfiguration.setStreamingPaths`. Streaming
-    channels dispatch each packet immediately rather than accumulating
-    in the long-poll queue, and the `AckExtension` steps aside on
+    channels dispatch each packet to WebSocket sessions immediately
+    rather than accumulating in the long-poll queue, and the
+    `AckExtension` steps aside on
     transports that do not require it, so tickers, telemetry feeds, and
     similar high-rate channels do not pay the ack bookkeeping cost they
     would otherwise. `overflowLogLevel` and `maxLongPollQueueSize` are
@@ -288,8 +289,9 @@ module itself (or adds it with `--add-modules`):
   `tools.jackson.databind`
 
 | `KafkaBackbone` (`spi.backbone.kafka`)
-| `org.smallmind.kafka.utility` (its constructor takes `KafkaServer[]` and
-  `KafkaGroupProtocol`), plus `kafka.clients` if the application uses Kafka types
+| `org.smallmind.kafka.utility` (its constructors take `KafkaServer[]` and,
+  optionally, a `KafkaProducerConfiguration` and a `KafkaConsumerConfiguration`),
+  plus `kafka.clients` if the application uses Kafka types
   itself. `kafka.clients` is derived from the jar's file name.
 
 | JSR-356 WebSocket protocol (`spi.websocket.jsr356`)
@@ -397,7 +399,7 @@ servlet context listener publish the server into the container.
         <property name="protocols">                                                             <3>
           <list>
             <bean class="org.smallmind.bayeux.oumuamua.server.spi.websocket.jsr356.WebsocketProtocol">
-              <constructor-arg name="longPollTimeoutMilliseconds" value="500"/>
+              <constructor-arg name="longPollWindowMilliseconds" value="500"/>
               <constructor-arg name="websocketConfiguration">
                 <bean class="org.smallmind.bayeux.oumuamua.server.spi.websocket.jsr356.WebsocketConfiguration">
                   <constructor-arg name="endpointClass"
@@ -407,7 +409,7 @@ servlet context listener publish the server into the container.
               </constructor-arg>
             </bean>
             <bean class="org.smallmind.bayeux.oumuamua.server.impl.longpolling.ServletProtocol">
-              <constructor-arg name="longPollTimeoutMilliseconds" value="500"/>
+              <constructor-arg name="longPollWindowMilliseconds" value="500"/>
             </bean>
           </list>
         </property>
@@ -451,9 +453,12 @@ servlet context listener publish the server into the container.
     `JaxbDeserializer` adapts Jackson into the codec's deserialization
     pipeline.
 <3> Both protocols are registered in the same list; the Bayeux handshake
-    picks whichever the client asks for and the server supports. The
-    `longPollTimeoutMilliseconds` is how long a held HTTP connection
-    can sit idle before the server flushes an empty response.
+    picks whichever the client asks for and the server supports.
+    `longPollWindowMilliseconds` is the batching window for sessions
+    whose deliveries are queued for their `/meta/connect` response:
+    long-polling sessions, and WebSocket sessions that negotiated the
+    `ack` extension. See <<session-lifecycle,Session Lifecycle>> for the
+    exact rule.
 <4> `AckExtension` is registered as a server-level listener; it
     attaches the acknowledgement-tracking logic to every session without
     further wiring. `maxAckQueueSize` is the cap on unacknowledged
@@ -579,7 +584,7 @@ channel.publish(payload);
 
 | `Protocol<V>`
 | Named transport family. Owns `Transport`s, exposes
-  `isLongPolling()` / `getLongPollTimeoutMilliseconds()`, and
+  `isLongPolling()` / `getLongPollWindowMilliseconds()`, and
   broadcasts receipt/publish/delivery events to
   `Protocol.ProtocolListener`s.
 
@@ -1036,9 +1041,11 @@ The flag triad (`persistent` / `reflecting` /
   when empty. Use for channels the application manages directly.
 * **reflecting**: the publisher receives its own message as part of the
   fan-out. Default is off; chat-style echo is the typical use case.
-* **streaming**: the packet is dispatched immediately rather than queued.
-  Matters only for long-poll transports; WebSocket transports always
-  stream.
+* **streaming**: the packet is written to a WebSocket session immediately,
+  even when that session negotiated the `ack` extension and would
+  otherwise queue it. Long-polling sessions queue every packet whatever
+  the flag says, and WebSocket sessions that did not negotiate `ack` are
+  always written to immediately.
 
 Because every listener level (`Channel.PacketListener` and
 `Session.PacketListener`) operates on *frozen* packets, a
@@ -1257,14 +1264,13 @@ implementation speaks Kafka.
     <constructor-arg name="nodeName"                  value="app-node-1"/>  <1>
     <constructor-arg name="concurrencyLimit"          value="1"/>           <2>
     <constructor-arg name="startupGracePeriodSeconds" value="10"/>          <3>
-    <constructor-arg name="shutdownGracePeriodSeconds"><null/></constructor-arg> <9>
-    <constructor-arg name="groupProtocol"             value="CLASSIC"/>     <4>
-    <constructor-arg name="dynamicConsumers"          value="true"/>        <5>
-    <constructor-arg name="topicName"                 value="oumuamua"/>    <6>
-    <constructor-arg name="perApplicationScope"       ref="org.smallmind.spark.perApplicationScope"/> <8>
+    <constructor-arg name="shutdownGracePeriodSeconds"><null/></constructor-arg> <4>
+    <constructor-arg name="topicName"                 value="oumuamua"/>    <5>
+    <constructor-arg name="perApplicationScope"       ref="org.smallmind.spark.perApplicationScope"/> <6>
     <constructor-arg name="servers">                                         <7>
       <bean class="org.smallmind.kafka.utility.KafkaServerFactoryBean">
-        <property name="serverPattern" value="kafka-1:9094,kafka-2:9094"/>
+        <property name="serverPattern" value="kafka-#:9094"/>
+        <property name="serverSpread" value="1-2"/>
       </bean>
     </constructor-arg>
   </bean>
@@ -1273,30 +1279,25 @@ implementation speaks Kafka.
 <1> Identifies this node in log messages and is also stamped on every
     record this node produces, so each node can filter out its own records
     on receipt (loopback suppression). It must be unique per node. When
-    `dynamicConsumers` is `false` it also prefixes each consumer worker's
-    Kafka `group.instance.id` (`<nodeName>-<workerIndex>`) and should
-    then be stable across restarts of the same node.
+    the consumer configuration is not `dynamic` (see
+    <<kafka-client-tuning,Tuning The Kafka Clients>>) it also prefixes
+    each consumer worker's Kafka `group.instance.id`
+    (`<nodeName>-<workerIndex>`) and should then be stable across
+    restarts of the same node.
 <2> The number of background consumer workers polling Kafka on this
     node. One is enough unless inbound volume is very high.
 <3> How long the constructor will wait for the broker to become
     reachable before giving up.
-<4> The Kafka group protocol for the backbone's consumers. Use
-    `CLASSIC` for brokers that do not support KIP-848; use `CONSUMER`
-    for Kafka 3.7 and later with the new consumer protocol enabled.
-<5> Kafka group membership for the backbone's consumers. `true` joins
-    as dynamic members that leave the group as soon as they are closed;
-    `false` joins as static members (`group.instance.id` =
-    `<nodeName>-<workerIndex>`) whose assignments are held for the
-    session timeout after they go away. Because every node already uses
-    its own consumer group, static membership buys the backbone nothing;
-    `true` is the sensible choice.
-<6> The effective Kafka topic is `oumuamua-{topicName}`. Use a
+<4> How long `shutDown` waits for queued send tasks to hand their
+    records to the producer, and then how long again for the producer
+    to flush buffered records to the broker before abandoning them.
+    `<null/>` uses the value of `startupGracePeriodSeconds`. Like
+    `perApplicationScope`, it precedes the `servers` varargs, so wire it
+    by `name` as shown.
+<5> The effective Kafka topic is `oumuamua-{topicName}`. Use a
     different `topicName` per Bayeux cluster if more than one
     independent cluster shares the broker.
-<7> Bootstrap servers. `KafkaServerFactoryBean` resolves
-    comma-separated host:port patterns into the producer/consumer
-    `bootstrap.servers` property.
-<8> Required argument with no scope-less overload; it precedes the
+<6> Required argument with no scope-less overload; it precedes the
     `servers` varargs, so wire it by `name` as shown. The constructor
     resolves it once, on the constructing thread, through
     `PerApplicationScope.resolve`: the instance given is used when that
@@ -1323,18 +1324,21 @@ implementation speaks Kafka.
     `OumuamuaServer.start` (the servlet's `init`), which creates them in
     `startUp`. The producer's executor only calls `producer.send` and is
     never wrapped.
-<9> How long `shutDown` waits for queued send tasks to hand their
-    records to the producer, and then how long again for the producer
-    to flush buffered records to the broker before abandoning them.
-    `<null/>` uses the value of `startupGracePeriodSeconds`. Like
-    `perApplicationScope`, it precedes the `servers` varargs, so wire it
-    by `name` as shown.
+<7> Bootstrap servers. `KafkaServerFactoryBean` expands the `#` in
+    `serverPattern` with each value of `serverSpread`, here `kafka-1:9094`
+    and `kafka-2:9094`, which become the producer/consumer
+    `bootstrap.servers` property.
 
 .Omitting the scope through the same argument
 [source,xml]
 ----
 <constructor-arg name="perApplicationScope"><null/></constructor-arg>
 ----
+
+Nothing about the Kafka clients has to be configured: this constructor
+builds the backbone's producer and consumers from defaults.
+<<kafka-client-tuning,Tuning The Kafka Clients>> covers the constructor
+that also takes a producer and a consumer configuration.
 
 How it works, concretely:
 
@@ -1352,6 +1356,15 @@ How it works, concretely:
   are skipped to prevent loopback. Non-matches are deserialized and
   handed to `Server.deliver(sender=null, packet, local=false)`
   so that the fan-out happens without re-publishing to the backbone.
+  Once a batch has been delivered the worker commits its position on
+  every partition it holds without waiting on the broker; a commit
+  reported as failed is logged at WARN and made again after the next
+  poll. A record may reach a node more than once: whenever a worker's
+  partitions are reassigned, or it replaces its consumer after an error,
+  it resumes each partition from the last commit the broker accepted. A
+  partition with no accepted commit resumes at the end of the log, so
+  records published to it during the changeover are not delivered to
+  that node.
 * `shutDown` signals every consumer worker and wakes it via
   `KafkaConsumer.wakeup()`, then waits for each to exit, shuts down the
   send executor and waits up to
@@ -1379,6 +1392,161 @@ packets against its own subscription map. Plan topic capacity around
 total cluster message volume, not per-node volume.
 ====
 
+[[kafka-client-tuning]]
+=== Tuning The Kafka Clients
+
+The backbone opens one producer and, for each consumer worker, one
+consumer. Left alone, the producer is fire-and-forget and sends every
+packet at once, and the consumers join as dynamic members under the
+classic group protocol and are handed records as soon as the broker has
+any. A second constructor takes a `KafkaProducerConfiguration` and a
+`KafkaConsumerConfiguration` between `perApplicationScope` and
+`servers`; set only the properties that should differ from their
+defaults.
+
+.Passing a producer and a consumer configuration
+[source,xml]
+----
+<property name="backbone">
+  <bean class="org.smallmind.bayeux.oumuamua.server.spi.backbone.kafka.KafkaBackbone">
+    <constructor-arg name="nodeName"                  value="app-node-1"/>
+    <constructor-arg name="concurrencyLimit"          value="1"/>
+    <constructor-arg name="startupGracePeriodSeconds" value="10"/>
+    <constructor-arg name="shutdownGracePeriodSeconds"><null/></constructor-arg>
+    <constructor-arg name="topicName"                 value="oumuamua"/>
+    <constructor-arg name="perApplicationScope"       ref="org.smallmind.spark.perApplicationScope"/>
+    <constructor-arg name="producerConfiguration">                           <1>
+      <bean class="org.smallmind.kafka.utility.KafkaProducerConfiguration">
+        <property name="lingerMilliseconds"          value="5"/>             <2>
+        <property name="deliveryTimeoutMilliseconds" value="505"/>           <3>
+      </bean>
+    </constructor-arg>
+    <constructor-arg name="consumerConfiguration">
+      <bean class="org.smallmind.kafka.utility.KafkaConsumerConfiguration">
+        <property name="groupProtocol" value="CONSUMER"/>                    <4>
+      </bean>
+    </constructor-arg>
+    <constructor-arg name="servers">
+      <bean class="org.smallmind.kafka.utility.KafkaServerFactoryBean">
+        <property name="serverPattern" value="kafka-#:9094"/>
+        <property name="serverSpread" value="1-2"/>
+      </bean>
+    </constructor-arg>
+  </bean>
+</property>
+----
+<1> The two configurations are passed together. `<null/>` in place of
+    either one stands for a configuration on which nothing has been set,
+    so the producer can be tuned without the consumers and the reverse.
+<2> Holds each record back for up to 5 ms, so that packets published
+    close together share a request.
+<3> Raised along with the linger, as the rule below requires: 5 ms of
+    linger plus the 500 ms request timeout.
+<4> Joins the consumer workers under the KIP-848 consumer group
+    protocol.
+
+.`KafkaProducerConfiguration` properties
+[cols="2,1,4",options="header"]
+|===
+| Property | Default | What it trades
+
+| `acknowledgment`
+| `NONE`
+| How many broker acknowledgments a send waits for: `NONE`, `LEADER`
+  (the partition leader) or `ALL` (every in-sync replica). Anything
+  above `NONE` adds a broker round trip to every request, and lets a
+  failure the broker reports reach the backbone, which logs it at ERROR.
+  With `NONE` a record the broker never stores is lost unreported.
+
+| `compressionType`
+| `NONE`
+| The codec record batches are compressed with: `NONE`, `GZIP`,
+  `SNAPPY`, `LZ4` or `ZSTD`. Compression spends producer time to make
+  requests smaller, and gains little unless a linger lets batches fill.
+
+| `lingerMilliseconds`
+| `0`
+| How long a record is held back so that later records can share its
+  batch. A linger adds up to that much delay to each published packet in
+  exchange for fewer, fuller requests.
+
+| `batchSizeBytes`
+| `16384`
+| The largest batch built for one partition. A full batch is sent
+  without waiting out the linger, so a larger size matters only when a
+  linger or a backlog lets batches fill.
+
+| `deliveryTimeoutMilliseconds`
+| `500`
+| How long the producer may take to report a record as sent or failed.
+  A record still unsent when it runs out is dropped and logged at ERROR,
+  so a longer timeout delivers late what a shorter one loses.
+
+| `requestTimeoutMilliseconds`
+| `500`
+| How long the producer waits for a broker to answer a request before it
+  gives up on the connection.
+|===
+
+`deliveryTimeoutMilliseconds` must be at least `lingerMilliseconds` plus
+`requestTimeoutMilliseconds`. The defaults meet the rule exactly, so
+raising the linger or the request timeout means raising the delivery
+timeout with it. A producer configuration that breaks the rule fails the
+`KafkaBackbone` constructor with an `IllegalArgumentException` that
+names the three values; in a Spring assembly that aborts the refresh.
+The constructor makes the check once it has reached a broker, so an
+unreachable broker is reported first, as a `KafkaConnectionException`.
+
+.`KafkaConsumerConfiguration` properties
+[cols="2,1,4",options="header"]
+|===
+| Property | Default | What it trades
+
+| `groupProtocol`
+| `CLASSIC`
+| The Kafka group protocol for the backbone's consumers. Use `CLASSIC`
+  for brokers that do not support KIP-848; use `CONSUMER` for Kafka 3.7
+  and later with the new consumer protocol enabled.
+
+| `dynamic`
+| `true`
+| Kafka group membership for the backbone's consumers. `true` joins as
+  dynamic members that leave the group as soon as they are closed;
+  `false` joins as static members (`group.instance.id` =
+  `<nodeName>-<workerIndex>`) whose assignments are held for the session
+  timeout after they go away. Because every node already uses its own
+  consumer group, static membership buys the backbone nothing; `true` is
+  the sensible choice.
+
+| `maxPollRecords`
+| `500`
+| The most records one poll hands a consumer worker. A worker delivers
+  everything a poll returned before it commits its position or exits for
+  `shutDown`, so a smaller limit shortens both waits.
+
+| `fetchMinBytes`
+| `1`
+| How much data the broker gathers before it answers a fetch. At `1` a
+  record is handed over as soon as it is available. A larger value means
+  fewer fetches, and holds records back for up to
+  `fetchMaxWaitMilliseconds` when traffic is light.
+
+| `fetchMaxWaitMilliseconds`
+| `500`
+| The longest the broker holds a fetch that has not gathered
+  `fetchMinBytes`. With `fetchMinBytes` at `1` it only sets how often an
+  idle consumer asks again; with a larger `fetchMinBytes` it is the most
+  a record can be held back.
+|===
+
+The backbone applies the consumer configuration to every consumer it
+creates, including one that replaces a consumer after a poll error, so
+leave the configuration unchanged once the backbone has been built. Both
+configuration classes come from `org.smallmind.kafka.utility`;
+xref:KAFKA.adoc[SmallMind Kafka] describes the producers and consumers
+its `KafkaConnector` builds from them, including the client settings
+that are not open to configuration.
+
 == Extensions (AckExtension, TimesyncExtension)
 
 Extensions in this codebase are simply
@@ -1394,6 +1562,12 @@ packet in a per-session map keyed by that id, and on every subsequent
 client connect inspects the client's echoed `ack` value to discard
 packets the client has confirmed. Anything that has not been
 acknowledged by the time a new long-poll window opens is replayed.
+
+A session that negotiates `ack` has its deliveries queued for its
+`/meta/connect` responses, a WebSocket session included (see
+<<session-lifecycle,Session Lifecycle>>). Channels flagged `streaming`
+are the exception on WebSocket sessions: their packets are written
+immediately and are not tracked by the extension.
 
 [source,xml]
 ----
@@ -1441,6 +1615,7 @@ live status panels, auctions with deadline counters, etc.
   on a persistent channel throws `ChannelStateException`. Clear
   the flag first if removal is intended.
 
+[[session-lifecycle]]
 === Session Lifecycle
 
 * A session goes `INITIALIZED → HANDSHOOK → CONNECTED → DISCONNECTED` monotonically. The three transitions correspond to
@@ -1458,6 +1633,18 @@ live status panels, auctions with deadline counters, etc.
   `maxLongPollQueueSize`. When the queue overflows, the oldest
   pending packet is dropped; a log line is emitted at the configured
   `overflowLogLevel`.
+* A session that queues its deliveries — a long-polling session, or a
+  WebSocket session that negotiated the `ack` extension — receives them
+  on its `/meta/connect` response. A connect with nothing to return is
+  held for up to `sessionConnectIntervalSeconds`. Once it has a message
+  to return, the response is held, collecting further messages, until
+  the protocol's `longPollWindowMilliseconds` after the connect arrived;
+  a connect that has already been held that long returns as soon as its
+  first message arrives. Either way the response carries everything
+  queued when the hold ends. A numeric `advice.timeout` on the
+  connect request replaces both durations for that request: the response
+  is held until that long after the connect arrived, whether or not it
+  has messages to return.
 
 === Packet Pipeline
 
@@ -1514,9 +1701,12 @@ per subscriber, not one cross-subscriber invalidation.
     configuration.
 
 `Channel.isStreaming()`::
-    When `true`, the packet is dispatched immediately rather
-    than queued. Matters only for long-poll transports; WebSocket
-    transports always dispatch immediately regardless of the flag.
+    When `true`, the packet is written to a WebSocket session
+    immediately, even when that session negotiated the `ack` extension
+    and would otherwise queue it; a packet delivered this way is not
+    tracked by the `ack` extension. Long-polling sessions queue every
+    packet whatever the flag says, and WebSocket sessions that did not
+    negotiate `ack` are always written to immediately.
     Configure broadly via
     `OumuamuaConfiguration.setStreamingPaths`.
 
@@ -1672,7 +1862,12 @@ Backbone errors::
     and reconstructs its consumer. A backbone whose constructor cannot
     reach the broker within `startupGracePeriodSeconds` throws a
     `KafkaConnectionException`, which aborts the Spring refresh that
-    builds it (not `OumuamuaServer.start`).
+    builds it (not `OumuamuaServer.start`). A producer configuration
+    whose `deliveryTimeoutMilliseconds` is less than
+    `lingerMilliseconds` plus `requestTimeoutMilliseconds` fails the
+    same constructor with an `IllegalArgumentException`, with the same
+    effect on the refresh. See
+    <<kafka-client-tuning,Tuning The Kafka Clients>>.
 
 Scope errors::
     `ScopeException` is thrown by the `OumuamuaServer` constructor when
@@ -1741,9 +1936,9 @@ Scope errors::
 | none — a `null` policy is treated as allow-all
 | `OumuamuaConfiguration`
 
-| Long-poll timeout
+| Long-poll window
 | Protocol-specific (test config uses `500ms`)
-| `Protocol.getLongPollTimeoutMilliseconds`
+| `Protocol.getLongPollWindowMilliseconds`
 
 | Protocol names
 | `"servlet"`, `"websocket"`
@@ -1756,6 +1951,14 @@ Scope errors::
 | Kafka topic prefix
 | `"oumuamua-"`
 | `KafkaBackbone`
+
+| Kafka producer configuration
+| a `KafkaProducerConfiguration` on which nothing has been set: `acknowledgment` `NONE`, `compressionType` `NONE`, `lingerMilliseconds` `0`, `batchSizeBytes` `16384`, `deliveryTimeoutMilliseconds` `500`, `requestTimeoutMilliseconds` `500`
+| `KafkaBackbone` constructor
+
+| Kafka consumer configuration
+| a `KafkaConsumerConfiguration` on which nothing has been set: `groupProtocol` `CLASSIC`, `dynamic` `true`, `maxPollRecords` `500`, `fetchMinBytes` `1`, `fetchMaxWaitMilliseconds` `500`
+| `KafkaBackbone` constructor
 |===
 
 [[extensibility]]
@@ -1834,13 +2037,23 @@ Client subscribes but never receives::
     throws it when a bound route is a wildcard or is not beneath
     `/service/`; the service is then not registered on any route.
 
+Deliveries arrive up to `longPollWindowMilliseconds` late::
+    The session queues its deliveries — it is a long-polling session, or
+    a WebSocket session that negotiated the `ack` extension — and they
+    are batched onto its `/meta/connect` response (see
+    <<session-lifecycle,Session Lifecycle>>). Lower
+    `longPollWindowMilliseconds` on the protocol to shorten the batch
+    window for every channel, or, for WebSocket sessions, enable
+    `streaming` on the channels that cannot wait. Long-polling sessions
+    queue on every channel.
+
 Long-poll queue overflow::
     A session is being produced to faster than it can consume. The
     oldest packet is dropped and a log line is emitted at
     `overflowLogLevel` (default `DEBUG`). Either raise
     `maxLongPollQueueSize`, enable `streaming` on the
-    flooded channels, or reconsider the rate at which the application
-    publishes.
+    flooded channels (which helps WebSocket sessions only), or reconsider
+    the rate at which the application publishes.
 
 Cluster peers never receive a published message::
     Verify the `KafkaBackbone` `topicName` is identical on
@@ -1848,6 +2061,12 @@ Cluster peers never receive a published message::
     Kafka cluster. Check the per-node consumer group ids in the broker
     to confirm each node is in fact a distinct group (every node
     should appear).
+
+`IllegalArgumentException` from the `KafkaBackbone` constructor::
+    The producer configuration's `deliveryTimeoutMilliseconds` is less
+    than `lingerMilliseconds` plus `requestTimeoutMilliseconds`. Raise
+    the delivery timeout to at least that sum; see
+    <<kafka-client-tuning,Tuning The Kafka Clients>>.
 
 Packet listener is never invoked::
     Confirm that the listener was registered *before* the server

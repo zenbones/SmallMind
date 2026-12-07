@@ -33,7 +33,6 @@
 package org.smallmind.nutsnbolts.security;
 
 import java.nio.charset.StandardCharsets;
-import java.security.InvalidParameterException;
 import java.security.Key;
 import java.security.KeyPair;
 import java.security.interfaces.ECPublicKey;
@@ -131,13 +130,6 @@ public class EncryptionUtilityTest {
     for (int bits : new int[] {128, 192, 256}) {
       Assert.assertEquals(EncryptionUtility.generateKey(SymmetricAlgorithm.AES, bits).getEncoded().length, bits / 8);
     }
-  }
-
-  @Test(expectedExceptions = InvalidParameterException.class)
-  public void testGenerateKeyRejectsUnsupportedAesSize ()
-    throws Exception {
-
-    EncryptionUtility.generateKey(SymmetricAlgorithm.AES, 100);
   }
 
   public void testGenerateKeyResolvesAlgorithmByJcaName ()

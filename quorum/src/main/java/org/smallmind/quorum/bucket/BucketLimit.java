@@ -44,7 +44,20 @@ import org.smallmind.nutsnbolts.time.Stint;
  * @param initialTokens  initial whole-token balance between zero and capacity
  * @param refillStyle    continuous or interval refill
  */
-public record BucketLimit (long capacity, long refillQuantity, Stint refillPeriod, long initialTokens, RefillStyle refillStyle) {
+public record BucketLimit(long capacity, long refillQuantity, Stint refillPeriod, long initialTokens, RefillStyle refillStyle) {
+
+  public enum RefillStyle {
+
+    /**
+     * Accrues tokens proportionally to elapsed time, carrying fractional tokens forward.
+     */
+    CONTINUOUS,
+
+    /**
+     * Credits the full refill quantity at the end of each refill period.
+     */
+    INTERVAL
+  }
 
   public BucketLimit {
 
@@ -65,18 +78,5 @@ public record BucketLimit (long capacity, long refillQuantity, Stint refillPerio
   public BucketLimit (long capacity, long refillQuantity, Stint refillPeriod) {
 
     this(capacity, refillQuantity, refillPeriod, capacity, RefillStyle.CONTINUOUS);
-  }
-
-  public enum RefillStyle {
-
-    /**
-     * Accrues tokens proportionally to elapsed time, carrying fractional tokens forward.
-     */
-    CONTINUOUS,
-
-    /**
-     * Credits the full refill quantity at the end of each refill period.
-     */
-    INTERVAL
   }
 }

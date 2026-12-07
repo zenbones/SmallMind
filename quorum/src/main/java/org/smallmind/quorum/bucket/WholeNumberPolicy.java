@@ -92,6 +92,26 @@ public final class WholeNumberPolicy extends MeteredBucketPolicy {
     return ((tokenNanos > 0) && (periodNanos % refill == 0) && (limit.capacity() <= Long.MAX_VALUE / tokenNanos)) ? tokenNanos : 0;
   }
 
+  private interface WholeNumberBalance extends Balance {
+
+    @Override
+    Balance debit (long now, long quantity, Attempt attempt);
+
+    @Override
+    default Debit evaluate (long now, long quantity, boolean detailed) {
+
+      Attempt attempt = detailed ? new Attempt() : null;
+      Balance next = debit(now, quantity, attempt);
+
+      if (attempt != null) {
+        return attempt.evaluation(next);
+      }
+
+      return (next == null) ? new Debit(null, DecisionOutcome.RATE_LIMITED, -1, -1)
+               : new Debit(next, DecisionOutcome.ALLOWED, -1, 0);
+    }
+  }
+
   @Override
   public List<BucketLimit> limits () {
 
@@ -145,47 +165,47 @@ public final class WholeNumberPolicy extends MeteredBucketPolicy {
 
   private record FixedBudget(AtomicLong remaining, boolean startsFull, long capacity) implements Admission {
 
-      private static final long RETIRED = -1;
+    private static final long RETIRED = -1;
 
-      private FixedBudget (long capacity, long initial, boolean startsFull) {
+    private FixedBudget (long capacity, long initial, boolean startsFull) {
 
-        this(new AtomicLong(initial), startsFull, capacity);
-      }
+      this(new AtomicLong(initial), startsFull, capacity);
+    }
 
-      @Override
-      public BucketDecision consume (long quantity, boolean detailed) {
+    @Override
+    public BucketDecision consume (long quantity, boolean detailed) {
 
-        long available = remaining.get();
+      long available = remaining.get();
 
-        while (available != RETIRED) {
-          if (quantity > available) {
-            if (!detailed) {
-              return BucketDecision.rateLimited();
-            }
-
-            DecisionOutcome outcome = (quantity > capacity) ? DecisionOutcome.COST_EXCEEDS_CAPACITY : DecisionOutcome.RATE_LIMITED;
-
-            return new BucketDecision(outcome, available, -1);
+      while (available != RETIRED) {
+        if (quantity > available) {
+          if (!detailed) {
+            return BucketDecision.rateLimited();
           }
 
-          long next = available - quantity;
-          long observed = (quantity == 0) ? available : remaining.compareAndExchange(available, next);
+          DecisionOutcome outcome = (quantity > capacity) ? DecisionOutcome.COST_EXCEEDS_CAPACITY : DecisionOutcome.RATE_LIMITED;
 
-          if (observed == available) {
-            return detailed ? new BucketDecision(DecisionOutcome.ALLOWED, next, 0) : BucketDecision.alwaysAllowed();
-          }
-          available = observed;
+          return new BucketDecision(outcome, available, -1);
         }
 
-        return null;
+        long next = available - quantity;
+        long observed = (quantity == 0) ? available : remaining.compareAndExchange(available, next);
+
+        if (observed == available) {
+          return detailed ? new BucketDecision(DecisionOutcome.ALLOWED, next, 0) : BucketDecision.alwaysAllowed();
+        }
+        available = observed;
       }
 
-      @Override
-      public boolean retire () {
-
-        return startsFull && remaining.compareAndSet(capacity, RETIRED);
-      }
+      return null;
     }
+
+    @Override
+    public boolean retire () {
+
+      return startsFull && remaining.compareAndSet(capacity, RETIRED);
+    }
+  }
 
   private static final class ContinuousBudget implements Admission {
 
@@ -247,26 +267,6 @@ public final class WholeNumberPolicy extends MeteredBucketPolicy {
     public boolean retire () {
 
       return false;
-    }
-  }
-
-  private interface WholeNumberBalance extends Balance {
-
-    @Override
-    Balance debit (long now, long quantity, Attempt attempt);
-
-    @Override
-    default Debit evaluate (long now, long quantity, boolean detailed) {
-
-      Attempt attempt = detailed ? new Attempt() : null;
-      Balance next = debit(now, quantity, attempt);
-
-      if (attempt != null) {
-        return attempt.evaluation(next);
-      }
-
-      return (next == null) ? new Debit(null, DecisionOutcome.RATE_LIMITED, -1, -1)
-                            : new Debit(next, DecisionOutcome.ALLOWED, -1, 0);
     }
   }
 

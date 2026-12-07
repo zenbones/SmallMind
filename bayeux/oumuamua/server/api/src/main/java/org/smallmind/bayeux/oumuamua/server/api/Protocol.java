@@ -115,11 +115,14 @@ public interface Protocol<V extends Value<V>> {
   boolean isLongPolling ();
 
   /**
-   * Returns how long a long poll connection is held open before timing out.
+   * Returns the batching window for the deliveries queued for a long polling session. Once a held
+   * {@code /meta/connect} has a message to return, its response is held, collecting further messages,
+   * until this long after the connect arrived, and not at all if the connect has already been held
+   * that long. A connect with nothing to return is held for the server's session connect interval instead.
    *
-   * @return long poll timeout in milliseconds
+   * @return batching window in milliseconds
    */
-  long getLongPollTimeoutMilliseconds ();
+  long getLongPollWindowMilliseconds ();
 
   /**
    * Returns the names of all transports registered under this protocol.

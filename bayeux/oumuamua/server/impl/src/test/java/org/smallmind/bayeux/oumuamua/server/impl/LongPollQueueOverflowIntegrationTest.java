@@ -32,15 +32,15 @@
  */
 package org.smallmind.bayeux.oumuamua.server.impl;
 
-import java.util.HashMap;
+import java.util.LinkedList;
+import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
-import org.cometd.client.BayeuxClient;
-import org.cometd.client.http.jetty.JettyHttpClientTransport;
-import org.cometd.client.transport.ClientTransport;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.eclipse.jetty.client.ContentResponse;
 import org.eclipse.jetty.client.HttpClient;
+import org.eclipse.jetty.client.StringRequestContent;
+import org.eclipse.jetty.http.HttpHeader;
 import org.testng.Assert;
 import org.testng.annotations.AfterClass;
 import org.testng.annotations.BeforeClass;
@@ -50,11 +50,12 @@ import org.testng.annotations.Test;
  * Demonstrates that the long-poll session queue is bounded by
  * {@code OumuamuaConfiguration.maxLongPollQueueSize} and that overflow drops the oldest
  * entries rather than blocking the producer. The test loads {@code oumuamua-overflow.xml}
- * (with {@code maxLongPollQueueSize=2}) and uses a {@link JettyHttpClientTransport} client
- * (long-polling, so {@code session.isLongPolling()} is true). A blocking listener on the
- * subscriber stalls connect-cycle progress for long enough that a publisher floods the
- * queue past its capacity; the assertion is that the subscriber receives fewer messages
- * than were published.
+ * (with {@code maxLongPollQueueSize=2}) and drives a long-polling subscriber with raw Bayeux
+ * POSTs through {@link HttpClient}, so that the test itself decides when a
+ * {@code /meta/connect} is outstanding. The subscriber handshakes, connects once and
+ * subscribes; a publisher then floods the channel while the subscriber has no connect
+ * outstanding, so every delivery lands in the queue; the subscriber's next connect must
+ * return exactly the newest {@code maxLongPollQueueSize} messages.
  *
  * <p>The unit test {@code OumuamuaSessionTest.testLongPollOverflowDropsOldest} already
  * verifies the queue eviction logic deterministically. This integration test confirms
@@ -70,14 +71,14 @@ public class LongPollQueueOverflowIntegrationTest extends AbstractBayeuxIntegrat
     "org/smallmind/bayeux/oumuamua/server/impl/oumuamua-overflow.xml"
   };
   private static final String OVERFLOW_CHANNEL = "/integration/overflow";
+  private static final String CONTENT_TYPE = "application/json;charset=UTF-8";
+  private static final String PAYLOAD_PREFIX = "flood-";
   private static final int PUBLISHED_COUNT = 20;
-  private static final long LISTENER_HOLD_MILLISECONDS = 1_500L;
-  private static final long HANDSHAKE_TIMEOUT_MILLISECONDS = 5_000L;
-  private static final long DISCONNECT_TIMEOUT_MILLISECONDS = 5_000L;
-  private static final long AWAIT_TIMEOUT_MILLISECONDS = 15_000L;
-  private static final long SUBSCRIBE_SETTLE_MILLISECONDS = 500L;
+  // Mirrors maxLongPollQueueSize in oumuamua-overflow.xml
+  private static final int MAX_LONG_POLL_QUEUE_SIZE = 2;
 
   private HttpClient httpClient;
+  private ObjectMapper objectMapper;
 
   @Override
   protected String[] springResourceLocations () {
@@ -91,6 +92,7 @@ public class LongPollQueueOverflowIntegrationTest extends AbstractBayeuxIntegrat
 
     super.beforeClass();
 
+    objectMapper = new ObjectMapper();
     httpClient = new HttpClient();
     try {
       httpClient.start();
@@ -110,66 +112,104 @@ public class LongPollQueueOverflowIntegrationTest extends AbstractBayeuxIntegrat
     super.afterClass();
   }
 
-  private BayeuxClient constructLongPollingBayeuxClient () {
+  private JsonNode postBayeuxMessage (Map<String, Object> message)
+    throws Exception {
 
-    Map<String, Object> options = new HashMap<>();
-    ClientTransport transport = new JettyHttpClientTransport(serverUrl(), options, httpClient);
+    String body = objectMapper.writeValueAsString(List.of(message));
+    ContentResponse response = httpClient.POST(serverUrl())
+                                 .headers(headers -> headers.put(HttpHeader.CONTENT_TYPE, CONTENT_TYPE))
+                                 .body(new StringRequestContent(CONTENT_TYPE, body))
+                                 .send();
 
-    return new BayeuxClient(serverUrl(), transport);
+    Assert.assertEquals(response.getStatus(), 200, "Bayeux endpoint returned non-200 for body " + body + "; response: " + response.getContentAsString());
+
+    JsonNode root = objectMapper.readTree(response.getContentAsString());
+
+    Assert.assertTrue(root.isArray() && (root.size() >= 1), "Bayeux endpoint did not return a non-empty JSON array; body was " + response.getContentAsString());
+
+    return root;
+  }
+
+  private String handshake ()
+    throws Exception {
+
+    JsonNode reply = postBayeuxMessage(Map.of(
+      "channel", "/meta/handshake",
+      "version", "1.0",
+      "minimumVersion", "1.0",
+      "supportedConnectionTypes", List.of("long-polling"),
+      "id", "handshake")).get(0);
+
+    Assert.assertTrue(reply.path("successful").asBoolean(), "Handshake reply was not successful: " + reply);
+
+    String clientId = reply.path("clientId").asText();
+
+    Assert.assertFalse(clientId.isEmpty(), "Handshake reply did not include a clientId: " + reply);
+
+    return clientId;
+  }
+
+  private JsonNode connect (String clientId)
+    throws Exception {
+
+    JsonNode replies = postBayeuxMessage(Map.of(
+      "channel", "/meta/connect",
+      "clientId", clientId,
+      "connectionType", "long-polling",
+      "id", "connect"));
+
+    Assert.assertEquals(replies.get(0).path("channel").asText(), "/meta/connect", "Connect reply on unexpected channel: " + replies);
+    Assert.assertTrue(replies.get(0).path("successful").asBoolean(), "Connect reply was not successful: " + replies);
+
+    return replies;
   }
 
   @Test
   public void floodingLongPollSessionPastMaxQueueSizeDropsMessages ()
-    throws InterruptedException {
+    throws Exception {
 
-    BayeuxClient subscriber = constructLongPollingBayeuxClient();
-    BayeuxClient publisher = constructLongPollingBayeuxClient();
+    String subscriberId = handshake();
 
-    try {
-      handshakeAndAwait(subscriber, HANDSHAKE_TIMEOUT_MILLISECONDS);
-      handshakeAndAwait(publisher, HANDSHAKE_TIMEOUT_MILLISECONDS);
+    // The first connect of a session is answered at once, which leaves the subscriber connected with no connect outstanding
+    connect(subscriberId);
 
-      CountDownLatch subscribeLatch = new CountDownLatch(1);
-      AtomicInteger deliveredCount = new AtomicInteger();
-      CountDownLatch firstDeliveryLatch = new CountDownLatch(1);
+    JsonNode subscribeReply = postBayeuxMessage(Map.of(
+      "channel", "/meta/subscribe",
+      "clientId", subscriberId,
+      "subscription", OVERFLOW_CHANNEL,
+      "id", "subscribe")).get(0);
 
-      subscriber.getChannel(OVERFLOW_CHANNEL).subscribe(
-        (channel, message) -> {
+    Assert.assertTrue(subscribeReply.path("successful").asBoolean(), "Subscribe reply was not successful: " + subscribeReply);
 
-          if (message.isPublishReply()) {
+    String publisherId = handshake();
 
-            return;
-          }
+    connect(publisherId);
 
-          deliveredCount.incrementAndGet();
-          if (firstDeliveryLatch.getCount() > 0) {
-            firstDeliveryLatch.countDown();
-            try {
-              Thread.sleep(LISTENER_HOLD_MILLISECONDS);
-            } catch (InterruptedException interruptedException) {
-              Thread.currentThread().interrupt();
-            }
-          }
-        },
-        ackMessage -> subscribeLatch.countDown());
+    for (int index = 0; index < PUBLISHED_COUNT; index++) {
 
-      Assert.assertTrue(subscribeLatch.await(AWAIT_TIMEOUT_MILLISECONDS, TimeUnit.MILLISECONDS), "Subscribe acknowledgement did not arrive");
+      JsonNode publishReply = postBayeuxMessage(Map.of(
+        "channel", OVERFLOW_CHANNEL,
+        "clientId", publisherId,
+        "data", PAYLOAD_PREFIX + index,
+        "id", "publish-" + index)).get(0);
 
-      Thread.sleep(SUBSCRIBE_SETTLE_MILLISECONDS);
-
-      for (int index = 0; index < PUBLISHED_COUNT; index++) {
-        publisher.getChannel(OVERFLOW_CHANNEL).publish("flood-" + index);
-      }
-
-      Thread.sleep(LISTENER_HOLD_MILLISECONDS * 2);
-
-      int received = deliveredCount.get();
-
-      Assert.assertTrue(received > 0, "Subscriber received zero messages; expected at least the first delivery before the queue starts dropping");
-      Assert.assertTrue(received < PUBLISHED_COUNT, "Subscriber received " + received + " of " + PUBLISHED_COUNT + " published messages; expected overflow to drop some, but none were dropped (maxLongPollQueueSize=2)");
-    } finally {
-      disconnectAndAwait(publisher, DISCONNECT_TIMEOUT_MILLISECONDS);
-      disconnectAndAwait(subscriber, DISCONNECT_TIMEOUT_MILLISECONDS);
+      Assert.assertTrue(publishReply.path("successful").asBoolean(), "Publish reply was not successful: " + publishReply);
     }
+
+    LinkedList<String> deliveredPayloadList = new LinkedList<>();
+
+    for (JsonNode reply : connect(subscriberId)) {
+      if (OVERFLOW_CHANNEL.equals(reply.path("channel").asText())) {
+        deliveredPayloadList.add(reply.path("data").asText());
+      }
+    }
+
+    LinkedList<String> expectedPayloadList = new LinkedList<>();
+
+    for (int index = PUBLISHED_COUNT - MAX_LONG_POLL_QUEUE_SIZE; index < PUBLISHED_COUNT; index++) {
+      expectedPayloadList.add(PAYLOAD_PREFIX + index);
+    }
+
+    Assert.assertEquals(deliveredPayloadList, expectedPayloadList, "Expected only the newest " + MAX_LONG_POLL_QUEUE_SIZE + " of " + PUBLISHED_COUNT + " published messages to survive the queue overflow (maxLongPollQueueSize=" + MAX_LONG_POLL_QUEUE_SIZE + ")");
   }
 }

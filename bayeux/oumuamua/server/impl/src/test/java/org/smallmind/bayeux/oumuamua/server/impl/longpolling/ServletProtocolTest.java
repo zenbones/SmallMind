@@ -64,9 +64,9 @@ public class ServletProtocolTest {
     Assert.assertTrue(protocol.isLongPolling());
   }
 
-  public void testGetLongPollTimeoutReturnsConfiguredValue () {
+  public void testGetLongPollWindowReturnsConfiguredValue () {
 
-    Assert.assertEquals(protocol.getLongPollTimeoutMilliseconds(), 30000L);
+    Assert.assertEquals(protocol.getLongPollWindowMilliseconds(), 30000L);
   }
 
   public void testGetTransportNamesReturnsSingleLongPollingEntry () {

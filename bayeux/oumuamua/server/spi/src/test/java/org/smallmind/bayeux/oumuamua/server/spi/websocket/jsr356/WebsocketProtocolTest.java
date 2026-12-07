@@ -69,9 +69,9 @@ public class WebsocketProtocolTest {
     Assert.assertFalse(protocol.isLongPolling());
   }
 
-  public void testGetLongPollTimeoutReturnsConfiguredValue () {
+  public void testGetLongPollWindowReturnsConfiguredValue () {
 
-    Assert.assertEquals(protocol.getLongPollTimeoutMilliseconds(), 20000L);
+    Assert.assertEquals(protocol.getLongPollWindowMilliseconds(), 20000L);
   }
 
   public void testGetTransportNamesReturnsSingleWebsocketEntry () {

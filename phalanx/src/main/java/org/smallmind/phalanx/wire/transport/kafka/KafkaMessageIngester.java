@@ -48,7 +48,7 @@ import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.WakeupException;
 import org.smallmind.kafka.utility.KafkaConnector;
-import org.smallmind.kafka.utility.KafkaGroupProtocol;
+import org.smallmind.kafka.utility.KafkaConsumerConfiguration;
 import org.smallmind.nutsnbolts.scope.PerApplicationScope;
 import org.smallmind.nutsnbolts.util.ComponentStatus;
 import org.smallmind.scribe.pen.LoggerManager;
@@ -75,17 +75,16 @@ import org.smallmind.scribe.pen.LoggerManager;
  */
 public class KafkaMessageIngester {
 
-  private final AtomicReference<ComponentStatus> statusRef = new AtomicReference<>(ComponentStatus.STOPPED);
   // Fair, so that pause()/play() waiting on the lock are served ahead of the poll loop's immediate re-acquisition
   private final ReentrantLock consumerLock = new ReentrantLock(true);
-  private final KafkaConnector connector;
-  private final java.util.function.Consumer<ConsumerRecord<Long, byte[]>> callback;
-  private final KafkaGroupProtocol groupProtocol;
+  private final AtomicReference<ComponentStatus> statusRef = new AtomicReference<>(ComponentStatus.STOPPED);
   private final PerApplicationScope perApplicationScope;
+  private final KafkaConnector connector;
+  private final KafkaConsumerConfiguration consumerConfiguration;
+  private final java.util.function.Consumer<ConsumerRecord<Long, byte[]>> callback;
   private final String nodeName;
   private final String groupId;
   private final String topicName;
-  private final boolean dynamicConsumers;
   private final int concurrencyLimit;
   private ConsumerWorker[] workers;
 
@@ -93,32 +92,34 @@ public class KafkaMessageIngester {
    * Creates an ingester configured for the named topic without starting any threads.
    * Call {@link #startUp()} before invoking {@link #play()} or {@link #pause()}.
    *
-   * @param nodeName            label appended to consumer client IDs for broker-side diagnostics; when
-   *                            {@code dynamicConsumers} is {@code false} it is also combined with the worker
-   *                            index to form each consumer's {@code group.instance.id}, in which case it must be
-   *                            unique among every node sharing {@code groupId} and stable across restarts
-   * @param groupId             Kafka consumer group identifier; governs offset coordination among workers
-   * @param topicName           topic to subscribe to when the ingester is in the playing state
-   * @param connector           factory used to create {@link org.apache.kafka.clients.consumer.Consumer} instances
-   * @param groupProtocol       Kafka group protocol applied to each worker consumer
-   * @param dynamicConsumers    {@code true} to join {@code groupId} as dynamic members, which leave the group
-   *                            immediately on shutdown; {@code false} to join as static members identified by
-   *                            {@code <nodeName>-<index>}
-   * @param callback            invoked for every record polled from the topic
-   * @param concurrencyLimit    number of parallel consumer worker threads to maintain
-   * @param perApplicationScope the scope the owning transport resolved, which every consumer worker thread runs
-   *                            inside so that every callback is bound, or {@code null} to start the workers with no
-   *                            scope; either way each worker inherits the {@code PerApplicationContext} of the
-   *                            thread calling {@link #startUp()}, and no resolution happens here
+   * @param nodeName              label appended to consumer client IDs for broker-side diagnostics; when
+   *                              {@code consumerConfiguration} is not dynamic it is also combined with the
+   *                              worker index to form each consumer's {@code group.instance.id}, in which case
+   *                              it must be unique among every node sharing {@code groupId} and stable across
+   *                              restarts
+   * @param groupId               Kafka consumer group identifier; governs offset coordination among workers
+   * @param topicName             topic to subscribe to when the ingester is in the playing state
+   * @param connector             factory used to create {@link org.apache.kafka.clients.consumer.Consumer} instances
+   * @param consumerConfiguration the group protocol, group membership, poll size, and fetch thresholds applied to
+   *                              each worker consumer; kept, and handed to {@code connector} each time a worker
+   *                              consumer is created or recreated; {@code null} is treated as a configuration on
+   *                              which nothing has been set.  A dynamic configuration joins {@code groupId} as
+   *                              dynamic members, which leave the group immediately on shutdown; one that is not
+   *                              dynamic joins as static members identified by {@code <nodeName>-<index>}
+   * @param callback              invoked for every record polled from the topic
+   * @param concurrencyLimit      number of parallel consumer worker threads to maintain
+   * @param perApplicationScope   the scope the owning transport resolved, which every consumer worker thread runs
+   *                              inside so that every callback is bound, or {@code null} to start the workers with
+   *                              no scope; either way each worker inherits the {@code PerApplicationContext} of
+   *                              the thread calling {@link #startUp()}, and no resolution happens here
    */
-  public KafkaMessageIngester (String nodeName, String groupId, String topicName, KafkaConnector connector, KafkaGroupProtocol groupProtocol, boolean dynamicConsumers, java.util.function.Consumer<ConsumerRecord<Long, byte[]>> callback, int concurrencyLimit, PerApplicationScope perApplicationScope) {
+  public KafkaMessageIngester (String nodeName, String groupId, String topicName, KafkaConnector connector, KafkaConsumerConfiguration consumerConfiguration, java.util.function.Consumer<ConsumerRecord<Long, byte[]>> callback, int concurrencyLimit, PerApplicationScope perApplicationScope) {
 
     this.nodeName = nodeName;
     this.groupId = groupId;
     this.topicName = topicName;
     this.connector = connector;
-    this.groupProtocol = groupProtocol;
-    this.dynamicConsumers = dynamicConsumers;
+    this.consumerConfiguration = (consumerConfiguration == null) ? new KafkaConsumerConfiguration() : consumerConfiguration;
     this.callback = callback;
     this.concurrencyLimit = concurrencyLimit;
     this.perApplicationScope = perApplicationScope;
@@ -137,7 +138,7 @@ public class KafkaMessageIngester {
    */
   private Consumer<Long, byte[]> createConsumer (int index, boolean paused) {
 
-    return connector.createConsumer(groupProtocol, nodeName + "-" + index, "wire-consumer-" + index + "-" + topicName + "-" + nodeName, groupId, dynamicConsumers, paused ? null : topicName);
+    return connector.createConsumer(consumerConfiguration, nodeName + "-" + index, "wire-consumer-" + index + "-" + topicName + "-" + nodeName, groupId, paused ? null : topicName);
   }
 
   /**

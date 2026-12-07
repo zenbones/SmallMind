@@ -40,37 +40,45 @@ import org.smallmind.bayeux.oumuamua.server.spi.Transports;
 
 /**
  * Bayeux protocol implementation for servlet-based HTTP long-polling, managing a single
- * {@link LongPollingTransport} and exposing a configurable poll timeout to the server.
+ * {@link LongPollingTransport} and exposing a configurable long-poll window to the server.
  *
  * @param <V> the concrete {@link Value} type used by the server's JSON codec
  */
 public class ServletProtocol<V extends Value<V>> extends AbstractProtocol<V> {
 
   private final LongPollingTransport<V> longPollingTransport;
-  private final long longPollTimeoutMilliseconds;
+  private final long longPollWindowMilliseconds;
 
   /**
-   * Constructs a protocol with the supplied poll timeout and no additional listeners.
+   * Constructs a protocol with the supplied long-poll window and no additional listeners.
    *
-   * @param longPollTimeoutMilliseconds maximum time in milliseconds a poll request may be
-   *                                    held open before the server sends an empty response
+   * @param longPollWindowMilliseconds batching window in milliseconds for queued deliveries: once a held
+   *                                    {@code /meta/connect} has a message to return, its response is held,
+   *                                    collecting further messages, until this long after the connect
+   *                                    arrived, and not at all if the connect has already been held that
+   *                                    long; a connect with nothing to return is held for the server's
+   *                                    session connect interval instead
    */
-  public ServletProtocol (long longPollTimeoutMilliseconds) {
+  public ServletProtocol (long longPollWindowMilliseconds) {
 
-    this(longPollTimeoutMilliseconds, null);
+    this(longPollWindowMilliseconds, null);
   }
 
   /**
-   * Constructs a protocol with the supplied poll timeout and registers the given listeners.
+   * Constructs a protocol with the supplied long-poll window and registers the given listeners.
    *
-   * @param longPollTimeoutMilliseconds maximum time in milliseconds a poll request may be
-   *                                    held open before the server sends an empty response
+   * @param longPollWindowMilliseconds batching window in milliseconds for queued deliveries: once a held
+   *                                    {@code /meta/connect} has a message to return, its response is held,
+   *                                    collecting further messages, until this long after the connect
+   *                                    arrived, and not at all if the connect has already been held that
+   *                                    long; a connect with nothing to return is held for the server's
+   *                                    session connect interval instead
    * @param listeners                   protocol event listeners to register, or {@code null}
    *                                    to register none
    */
-  public ServletProtocol (long longPollTimeoutMilliseconds, ProtocolListener<V>[] listeners) {
+  public ServletProtocol (long longPollWindowMilliseconds, ProtocolListener<V>[] listeners) {
 
-    this.longPollTimeoutMilliseconds = longPollTimeoutMilliseconds;
+    this.longPollWindowMilliseconds = longPollWindowMilliseconds;
 
     longPollingTransport = new LongPollingTransport<>(this);
 
@@ -104,15 +112,15 @@ public class ServletProtocol<V extends Value<V>> extends AbstractProtocol<V> {
   }
 
   /**
-   * Returns the maximum duration a long-poll request will be held open before the server
-   * responds with an empty message batch.
+   * Returns the batching window for queued deliveries: how long after a {@code /meta/connect} arrives
+   * its response may be held, collecting further messages, once it has a message to return.
    *
-   * @return the configured long-poll timeout in milliseconds
+   * @return the configured batching window in milliseconds
    */
   @Override
-  public long getLongPollTimeoutMilliseconds () {
+  public long getLongPollWindowMilliseconds () {
 
-    return longPollTimeoutMilliseconds;
+    return longPollWindowMilliseconds;
   }
 
   /**

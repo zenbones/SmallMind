@@ -36,10 +36,12 @@ import java.lang.reflect.Proxy;
 import java.util.Collections;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.common.TopicPartition;
 import org.smallmind.kafka.utility.KafkaConnector;
+import org.smallmind.kafka.utility.KafkaConsumerConfiguration;
 import org.smallmind.kafka.utility.KafkaGroupProtocol;
 import org.smallmind.kafka.utility.KafkaServer;
 import org.testng.Assert;
@@ -89,6 +91,53 @@ public class KafkaMessageIngesterTest {
     });
   }
 
+  private static KafkaConsumerConfiguration consumerProtocolConfiguration () {
+
+    KafkaConsumerConfiguration consumerConfiguration = new KafkaConsumerConfiguration();
+
+    consumerConfiguration.setGroupProtocol(KafkaGroupProtocol.CONSUMER);
+    consumerConfiguration.setDynamic(true);
+
+    return consumerConfiguration;
+  }
+
+  @Test
+  public void testHandsTheGivenConsumerConfigurationToTheConnector ()
+    throws InterruptedException {
+
+    AtomicReference<KafkaConsumerConfiguration> handedConfigurationRef = new AtomicReference<>();
+    AtomicReference<String> handedInstanceIdRef = new AtomicReference<>();
+    AtomicReference<String> handedGroupIdRef = new AtomicReference<>();
+    KafkaConsumerConfiguration givenConfiguration = new KafkaConsumerConfiguration();
+    KafkaConnector connector = new KafkaConnector(new KafkaServer("localhost", 9092)) {
+
+      @Override
+      public Consumer<Long, byte[]> createConsumer (KafkaConsumerConfiguration consumerConfiguration, String instanceId, String clientId, String groupId, String... topics) {
+
+        handedConfigurationRef.set(consumerConfiguration);
+        handedInstanceIdRef.set(instanceId);
+        handedGroupIdRef.set(groupId);
+
+        return assignedProxyConsumer();
+      }
+    };
+
+    givenConfiguration.setGroupProtocol(KafkaGroupProtocol.CONSUMER);
+    givenConfiguration.setDynamic(false);
+    givenConfiguration.setMaxPollRecords(25);
+
+    KafkaMessageIngester ingester = new KafkaMessageIngester("test-node", "test-group", "test-topic", connector, givenConfiguration, record -> {
+    }, 1, null).startUp();
+
+    try {
+      Assert.assertSame(handedConfigurationRef.get(), givenConfiguration, "the ingester must hand the connector the very configuration it was constructed with");
+      Assert.assertEquals(handedInstanceIdRef.get(), "test-node-0", "the per-worker instance id is still computed by the ingester");
+      Assert.assertEquals(handedGroupIdRef.get(), "test-group", "the group id is still supplied by the ingester");
+    } finally {
+      ingester.shutDown();
+    }
+  }
+
   @Test
   public void testAwaitConsumerAssignmentReturnsTrueOnceAssignedAndPositioned ()
     throws InterruptedException {
@@ -96,13 +145,13 @@ public class KafkaMessageIngesterTest {
     KafkaConnector connector = new KafkaConnector(new KafkaServer("localhost", 9092)) {
 
       @Override
-      public Consumer<Long, byte[]> createConsumer (KafkaGroupProtocol groupProtocol, String instanceId, String clientId, String groupId, boolean dynamic, String... topics) {
+      public Consumer<Long, byte[]> createConsumer (KafkaConsumerConfiguration consumerConfiguration, String instanceId, String clientId, String groupId, String... topics) {
 
         return assignedProxyConsumer();
       }
     };
 
-    KafkaMessageIngester ingester = new KafkaMessageIngester("test-node", "test-group", "test-topic", connector, KafkaGroupProtocol.CONSUMER, true, record -> {
+    KafkaMessageIngester ingester = new KafkaMessageIngester("test-node", "test-group", "test-topic", connector, consumerProtocolConfiguration(), record -> {
     }, 1, null).startUp();
 
     try {
@@ -120,13 +169,13 @@ public class KafkaMessageIngesterTest {
     KafkaConnector connector = new KafkaConnector(new KafkaServer("localhost", 9092)) {
 
       @Override
-      public Consumer<Long, byte[]> createConsumer (KafkaGroupProtocol groupProtocol, String instanceId, String clientId, String groupId, boolean dynamic, String... topics) {
+      public Consumer<Long, byte[]> createConsumer (KafkaConsumerConfiguration consumerConfiguration, String instanceId, String clientId, String groupId, String... topics) {
 
         return proxyConsumer(pollCount, false);
       }
     };
 
-    KafkaMessageIngester ingester = new KafkaMessageIngester("test-node", "test-group", "test-topic", connector, KafkaGroupProtocol.CONSUMER, true, record -> {
+    KafkaMessageIngester ingester = new KafkaMessageIngester("test-node", "test-group", "test-topic", connector, consumerProtocolConfiguration(), record -> {
     }, 1, null).startUp();
 
     try {
@@ -149,7 +198,7 @@ public class KafkaMessageIngesterTest {
     KafkaConnector connector = new KafkaConnector(new KafkaServer("localhost", 9092)) {
 
       @Override
-      public Consumer<Long, byte[]> createConsumer (KafkaGroupProtocol groupProtocol, String instanceId, String clientId, String groupId, boolean dynamic, String... topics) {
+      public Consumer<Long, byte[]> createConsumer (KafkaConsumerConfiguration consumerConfiguration, String instanceId, String clientId, String groupId, String... topics) {
 
         createdConsumers.incrementAndGet();
 
@@ -157,7 +206,7 @@ public class KafkaMessageIngesterTest {
       }
     };
 
-    KafkaMessageIngester ingester = new KafkaMessageIngester("test-node", "test-group", "test-topic", connector, KafkaGroupProtocol.CONSUMER, true, record -> {
+    KafkaMessageIngester ingester = new KafkaMessageIngester("test-node", "test-group", "test-topic", connector, consumerProtocolConfiguration(), record -> {
     }, 1, null).startUp();
 
     try {
@@ -177,13 +226,13 @@ public class KafkaMessageIngesterTest {
     KafkaConnector connector = new KafkaConnector(new KafkaServer("localhost", 9092)) {
 
       @Override
-      public Consumer<Long, byte[]> createConsumer (KafkaGroupProtocol groupProtocol, String instanceId, String clientId, String groupId, boolean dynamic, String... topics) {
+      public Consumer<Long, byte[]> createConsumer (KafkaConsumerConfiguration consumerConfiguration, String instanceId, String clientId, String groupId, String... topics) {
 
         return proxyConsumer(pollCount, false);
       }
     };
 
-    KafkaMessageIngester ingester = new KafkaMessageIngester("test-node", "test-group", "test-topic", connector, KafkaGroupProtocol.CONSUMER, true, record -> {
+    KafkaMessageIngester ingester = new KafkaMessageIngester("test-node", "test-group", "test-topic", connector, consumerProtocolConfiguration(), record -> {
     }, 1, null).startUp();
 
     try {

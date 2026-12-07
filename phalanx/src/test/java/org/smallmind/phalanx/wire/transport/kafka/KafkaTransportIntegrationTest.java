@@ -32,7 +32,9 @@
  */
 package org.smallmind.phalanx.wire.transport.kafka;
 
+import org.smallmind.kafka.utility.KafkaConsumerConfiguration;
 import org.smallmind.kafka.utility.KafkaGroupProtocol;
+import org.smallmind.kafka.utility.KafkaProducerConfiguration;
 import org.smallmind.kafka.utility.KafkaServer;
 import org.smallmind.phalanx.wire.signal.JsonSignalCodec;
 import org.smallmind.phalanx.wire.transport.AbstractWireTransportContractTest;
@@ -56,18 +58,28 @@ public class KafkaTransportIntegrationTest extends AbstractWireTransportContract
     super(DockerApplication.KAFKA);
   }
 
+  private static KafkaConsumerConfiguration consumerProtocolConfiguration () {
+
+    KafkaConsumerConfiguration consumerConfiguration = new KafkaConsumerConfiguration();
+
+    consumerConfiguration.setGroupProtocol(KafkaGroupProtocol.CONSUMER);
+    consumerConfiguration.setDynamic(true);
+
+    return consumerConfiguration;
+  }
+
   @Override
   protected ResponseTransport createResponseTransport ()
     throws Exception {
 
-    return new KafkaResponseTransport("kafka-worker", "default", InvocationWorker.class, signalCodec, 1, 30, KafkaGroupProtocol.CONSUMER, true, null, new KafkaServer("localhost", 9094));
+    return new KafkaResponseTransport("kafka-worker", "default", InvocationWorker.class, signalCodec, 1, 30, null, new KafkaProducerConfiguration(), consumerProtocolConfiguration(), new KafkaServer("localhost", 9094));
   }
 
   @Override
   protected RequestTransport createRequestTransport ()
     throws Exception {
 
-    return new KafkaRequestTransport("kafka-client", signalCodec, 1, 30L, 30, KafkaGroupProtocol.CONSUMER, true, null, new KafkaServer("localhost", 9094));
+    return new KafkaRequestTransport("kafka-client", signalCodec, 1, 30L, 30, null, new KafkaProducerConfiguration(), consumerProtocolConfiguration(), new KafkaServer("localhost", 9094));
   }
 
   //  No warmUp() override is needed: the Kafka transports pre-create the topics they consume and their

@@ -182,11 +182,15 @@ public interface Session<V extends Value<V>> extends Attributed {
 
   /**
    * Blocks until a packet is available for delivery or the timeout elapses; used by long-poll
-   * transports to retrieve queued messages.
+   * transports to retrieve queued messages. A queued packet that the session's packet listeners
+   * suppress is passed over in favor of the next one queued; an implementation may limit how many
+   * it passes over in one call.
    *
    * @param timeout maximum time to wait
    * @param unit    time unit of the timeout
-   * @return next queued packet, or {@code null} if the timeout elapsed before one arrived
+   * @return next queued packet, or {@code null} when nothing is queued and either the timeout has
+   * elapsed or the session is {@link SessionState#DISCONNECTED}, or when the limit on suppressed
+   * packets was reached
    * @throws InterruptedException if the calling thread is interrupted while waiting
    */
   Packet<V> poll (long timeout, TimeUnit unit)

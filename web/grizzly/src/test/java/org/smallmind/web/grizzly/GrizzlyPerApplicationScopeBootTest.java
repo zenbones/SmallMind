@@ -247,6 +247,23 @@ public class GrizzlyPerApplicationScopeBootTest {
     }
   }
 
+  // Declares the no-arg scope listener by class, with the web application context it loads built from the inner
+  // registering bean rather than from a WEB-INF descriptor.
+  private static ListenerInstaller scopeListenerInstaller () {
+
+    ListenerInstaller listenerInstaller = new ListenerInstaller();
+    Map<String, String> contextParameters = new HashMap<>();
+
+    contextParameters.put(ContextLoader.CONTEXT_CLASS_PARAM, AnnotationConfigWebApplicationContext.class.getName());
+    contextParameters.put(ContextLoader.CONFIG_LOCATION_PARAM, InnerRegisteringBean.class.getName());
+
+    listenerInstaller.setContextPath("/probe");
+    listenerInstaller.setListenerClass(PerApplicationScopeContextLoaderListener.class);
+    listenerInstaller.setContextParameters(contextParameters);
+
+    return listenerInstaller;
+  }
+
   @BeforeMethod
   public void setUp () {
 
@@ -611,23 +628,6 @@ public class GrizzlyPerApplicationScopeBootTest {
       }
       throw (Error)failure.get();
     }
-  }
-
-  // Declares the no-arg scope listener by class, with the web application context it loads built from the inner
-  // registering bean rather than from a WEB-INF descriptor.
-  private static ListenerInstaller scopeListenerInstaller () {
-
-    ListenerInstaller listenerInstaller = new ListenerInstaller();
-    Map<String, String> contextParameters = new HashMap<>();
-
-    contextParameters.put(ContextLoader.CONTEXT_CLASS_PARAM, AnnotationConfigWebApplicationContext.class.getName());
-    contextParameters.put(ContextLoader.CONFIG_LOCATION_PARAM, InnerRegisteringBean.class.getName());
-
-    listenerInstaller.setContextPath("/probe");
-    listenerInstaller.setListenerClass(PerApplicationScopeContextLoaderListener.class);
-    listenerInstaller.setContextParameters(contextParameters);
-
-    return listenerInstaller;
   }
 
   public static class ScopeProbeServlet extends HttpServlet {

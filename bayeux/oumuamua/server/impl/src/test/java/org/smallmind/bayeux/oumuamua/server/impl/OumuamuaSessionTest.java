@@ -508,4 +508,118 @@ public class OumuamuaSessionTest {
 
     Assert.assertNull(s.poll(50L, java.util.concurrent.TimeUnit.MILLISECONDS), "Vetoed delivery must not appear in the long-poll queue");
   }
+
+  public void testPollPassesOverVetoedDeliveryForTheNextQueued ()
+    throws InterruptedException {
+
+    OumuamuaSession<OrthodoxValue> s = session();
+
+    s.completeConnection();
+    s.setLongPolling(true);
+
+    Channel<OrthodoxValue> channel = Mockito.mock(Channel.class);
+
+    Mockito.when(channel.isStreaming()).thenReturn(false);
+
+    s.addListener(new Session.PacketListener<OrthodoxValue>() {
+
+      @Override
+      public Packet<OrthodoxValue> onDelivery (Session<OrthodoxValue> sender, Packet<OrthodoxValue> packet) {
+
+        return "/vetoed".equals(packet.getRoute().getPath()) ? null : packet;
+      }
+
+      @Override
+      public Packet<OrthodoxValue> onResponse (Session<OrthodoxValue> sender, Packet<OrthodoxValue> packet) {
+
+        return packet;
+      }
+    });
+
+    Packet<OrthodoxValue> allowedPacket = deliveryPacket("/allowed");
+
+    s.deliver(channel, null, deliveryPacket("/vetoed"));
+    s.deliver(channel, null, allowedPacket);
+
+    Assert.assertSame(s.poll(0L, java.util.concurrent.TimeUnit.MILLISECONDS), allowedPacket, "A vetoed delivery must not hide the delivery queued behind it");
+    Assert.assertNull(s.poll(0L, java.util.concurrent.TimeUnit.MILLISECONDS));
+  }
+
+  public void testPollStopsPassingOverDeliveriesAListenerPutsBack ()
+    throws InterruptedException {
+
+    OumuamuaSession<OrthodoxValue> s = session();
+
+    s.completeConnection();
+    s.setLongPolling(true);
+
+    Channel<OrthodoxValue> channel = Mockito.mock(Channel.class);
+    java.util.concurrent.atomic.AtomicInteger vetoCount = new java.util.concurrent.atomic.AtomicInteger(0);
+
+    Mockito.when(channel.isStreaming()).thenReturn(false);
+
+    s.addListener(new Session.PacketListener<OrthodoxValue>() {
+
+      @Override
+      public Packet<OrthodoxValue> onDelivery (Session<OrthodoxValue> sender, Packet<OrthodoxValue> packet) {
+
+        if (vetoCount.incrementAndGet() > 100) {
+          throw new IllegalStateException("The delivery was passed over without bound");
+        }
+
+        // vetoes the delivery, and queues it again behind itself
+        s.deliver(channel, null, packet);
+
+        return null;
+      }
+
+      @Override
+      public Packet<OrthodoxValue> onResponse (Session<OrthodoxValue> sender, Packet<OrthodoxValue> packet) {
+
+        return packet;
+      }
+    });
+
+    s.deliver(channel, null, deliveryPacket("/put-back"));
+
+    Assert.assertNull(s.poll(0L, java.util.concurrent.TimeUnit.MILLISECONDS));
+    Assert.assertEquals(vetoCount.get(), s.getMaxLongPollQueueSize() + 1, "A poll must give up as soon as it has passed over more deliveries than the queue can hold");
+  }
+
+  public void testPollWaitsOutItsTimeoutAfterPassingOverAFullQueueOfVetoedDeliveries ()
+    throws InterruptedException {
+
+    OumuamuaSession<OrthodoxValue> s = session();
+
+    s.completeConnection();
+    s.setLongPolling(true);
+
+    Channel<OrthodoxValue> channel = Mockito.mock(Channel.class);
+
+    Mockito.when(channel.isStreaming()).thenReturn(false);
+
+    s.addListener(new Session.PacketListener<OrthodoxValue>() {
+
+      @Override
+      public Packet<OrthodoxValue> onDelivery (Session<OrthodoxValue> sender, Packet<OrthodoxValue> packet) {
+
+        return null;
+      }
+
+      @Override
+      public Packet<OrthodoxValue> onResponse (Session<OrthodoxValue> sender, Packet<OrthodoxValue> packet) {
+
+        return packet;
+      }
+    });
+
+    for (int index = 0; index < s.getMaxLongPollQueueSize(); index++) {
+      s.deliver(channel, null, deliveryPacket("/vetoed/" + index));
+    }
+
+    long pollStartNanoseconds = System.nanoTime();
+
+    Assert.assertNull(s.poll(300L, java.util.concurrent.TimeUnit.MILLISECONDS));
+    Assert.assertTrue((System.nanoTime() - pollStartNanoseconds) >= java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(250L), "A queue that held no more vetoed deliveries than its maximum must not end the wait early");
+  }
 }

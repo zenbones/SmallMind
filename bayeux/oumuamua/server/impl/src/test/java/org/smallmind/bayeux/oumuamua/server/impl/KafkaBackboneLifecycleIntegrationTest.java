@@ -34,7 +34,6 @@ package org.smallmind.bayeux.oumuamua.server.impl;
 
 import org.smallmind.bayeux.oumuamua.server.spi.backbone.kafka.KafkaBackbone;
 import org.smallmind.bayeux.oumuamua.server.spi.json.orthodox.OrthodoxValue;
-import org.smallmind.kafka.utility.KafkaGroupProtocol;
 import org.smallmind.kafka.utility.KafkaServer;
 import org.testng.annotations.AfterClass;
 import org.testng.annotations.BeforeClass;
@@ -72,8 +71,6 @@ public class KafkaBackboneLifecycleIntegrationTest extends AbstractBayeuxIntegra
       1,
       GRACE_PERIOD_SECONDS,
       null,
-      KafkaGroupProtocol.CLASSIC,
-      true,
       LIFECYCLE_TOPIC,
       null,
       new KafkaServer("localhost", 9094));

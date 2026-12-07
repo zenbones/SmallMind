@@ -76,34 +76,34 @@
   <properties>
     <maven.compiler.release>25</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-    <amqp.client.version>5.28.0</amqp.client.version>
+    <amqp.client.version>5.37.0</amqp.client.version>
     <angus.mail.version>2.0.5</angus.mail.version>
     <artemis.version>2.37.0</artemis.version>
-    <asm.version>9.9.1</asm.version>
+    <asm.version>9.11</asm.version>
     <aspectj.version>1.9.25.1</aspectj.version>
     <aspectj.maven.plugin.version>1.14.1</aspectj.maven.plugin.version>
-    <aws.version>2.41.6</aws.version>
-    <bouncycastle.version>1.84</bouncycastle.version>
-    <cometd.version>9.0.0</cometd.version>
-    <commons.logging.version>1.3.5</commons.logging.version>
+    <aws.version>2.55.15</aws.version>
+    <bouncycastle.version>1.86</bouncycastle.version>
+    <cometd.version>9.0.1</cometd.version>
+    <commons.logging.version>1.4.0</commons.logging.version>
     <commons.net.version>3.10.0</commons.net.version>
     <docker.java.version>3.7.1</docker.java.version>
     <dogstatsd.client.version>4.4.5</dogstatsd.client.version>
     <ehcache.version>3.11.1</ehcache.version>
-    <freemarker.version>2.3.34</freemarker.version>
-    <glassfish.jaxb.version>4.0.6</glassfish.jaxb.version>
+    <freemarker.version>2.3.35</freemarker.version>
+    <glassfish.jaxb.version>4.0.9</glassfish.jaxb.version>
     <google.autoservice.version>1.1.1</google.autoservice.version>
     <grizzly.version>5.0.2</grizzly.version>
     <grizzly.npn.version>2.0.1</grizzly.npn.version>
     <hdrhistogram.version>2.2.2</hdrhistogram.version>
-    <hibernate.version>7.2.0.Final</hibernate.version>
+    <hibernate.version>7.4.13.Final</hibernate.version>
     <hibernate.annotations.version>7.0.3.Final</hibernate.annotations.version>
-    <hibernate.validator.version>9.1.0.Final</hibernate.validator.version>
-    <hibernate.enhance.maven.plugin.version>6.6.40.Final</hibernate.enhance.maven.plugin.version>
-    <httpcomponents5.client.version>5.6</httpcomponents5.client.version>
-    <httpcomponents5.core.version>5.4</httpcomponents5.core.version>
-    <jackson.version>3.1.0</jackson.version>
-    <jackson.annotations.version>2.21</jackson.annotations.version>
+    <hibernate.validator.version>9.1.5.Final</hibernate.validator.version>
+    <hibernate.enhance.maven.plugin.version>6.6.58.Final</hibernate.enhance.maven.plugin.version>
+    <httpcomponents5.client.version>5.6.5</httpcomponents5.client.version>
+    <httpcomponents5.core.version>5.4.4</httpcomponents5.core.version>
+    <jackson.version>3.2.3</jackson.version>
+    <jackson.annotations.version>2.22</jackson.annotations.version>
     <jackson2.version>2.18.4</jackson2.version>
     <jakarta.activation.version>2.1.4</jakarta.activation.version>
     <jakarta.annotation.version>3.0.0</jakarta.annotation.version>
@@ -117,55 +117,55 @@
     <jakarta.validation.version>3.1.1</jakarta.validation.version>
     <jakarta.websocket.version>2.2.0</jakarta.websocket.version>
     <jakarta.ws.rs.version>4.0.0</jakarta.ws.rs.version>
-    <jakarta.xml.bind.version>4.0.4</jakarta.xml.bind.version>
+    <jakarta.xml.bind.version>4.0.5</jakarta.xml.bind.version>
     <jakarta.xml.soap.version>3.0.2</jakarta.xml.soap.version>
-    <jakarta.xml.ws.version>4.0.2</jakarta.xml.ws.version>
-    <jersey.version>4.0.0</jersey.version>
-    <jetty.version>12.1.5</jetty.version>
+    <jakarta.xml.ws.version>4.0.3</jakarta.xml.ws.version>
+    <jersey.version>4.0.3</jersey.version>
+    <jetty.version>12.1.14</jetty.version>
     <jfextras.labs.version>9.0-r1</jfextras.labs.version>
-    <jose4j.version>0.9.6</jose4j.version>
+    <jose4j.version>0.9.7</jose4j.version>
     <jspecify.version>1.0.0</jspecify.version>
-    <kafka.version>4.2.0</kafka.version>
-    <liquibase.version>5.0.1</liquibase.version>
-    <log4j.version>2.25.3</log4j.version>
-    <maven.version>3.9.15</maven.version>
-    <maven.compiler.plugin.version>3.14.1</maven.compiler.plugin.version>
-    <maven.dependency.plugin.version>3.8.1</maven.dependency.plugin.version>
+    <kafka.version>4.4.0</kafka.version>
+    <liquibase.version>5.0.4</liquibase.version>
+    <log4j.version>2.26.1</log4j.version>
+    <maven.version>3.10.0</maven.version>
+    <maven.compiler.plugin.version>3.16.0</maven.compiler.plugin.version>
+    <maven.dependency.plugin.version>3.11.0</maven.dependency.plugin.version>
     <maven.gpg.plugin.version>3.2.7</maven.gpg.plugin.version>
     <maven.jar.plugin.version>3.5.1</maven.jar.plugin.version>
     <maven.javadoc.plugin.version>3.6.3</maven.javadoc.plugin.version>
-    <maven.plugin.annotations.version>3.15.2</maven.plugin.annotations.version>
-    <maven.plugin.plugin.version>3.15.2</maven.plugin.plugin.version>
+    <maven.plugin.annotations.version>3.16.0</maven.plugin.annotations.version>
+    <maven.plugin.plugin.version>3.16.0</maven.plugin.plugin.version>
     <maven.resolver.version>1.9.27</maven.resolver.version>
     <!-- this all needs to upgrade at once I think -->
     <!-- <maven.resolver.version>2.0.18</maven.resolver.version> -->
     <maven.resolver.supplier.version>1.9.27</maven.resolver.supplier.version>
     <maven.resolver.transport.http.version>1.9.27</maven.resolver.transport.http.version>
     <maven.source.plugin.version>3.4.0</maven.source.plugin.version>
-    <maven.surefire.plugin.version>3.5.4</maven.surefire.plugin.version>
+    <maven.surefire.plugin.version>3.5.6</maven.surefire.plugin.version>
     <mockito.version>5.23.0</mockito.version>
-    <mongodb.driver.version>5.6.2</mongodb.driver.version>
-    <mongodb.bson.version>5.6.2</mongodb.bson.version>
-    <msgpack.version>0.9.11</msgpack.version>
+    <mongodb.driver.version>5.13.0</mongodb.driver.version>
+    <mongodb.bson.version>5.13.0</mongodb.bson.version>
+    <msgpack.version>0.9.12</msgpack.version>
     <mysql.connector.version>9.7.0</mysql.connector.version>
-    <netty.version>4.2.9.Final</netty.version>
+    <netty.version>4.2.19.Final</netty.version>
     <openjfx.version>27-ea+20</openjfx.version>
     <quartz.version>2.5.2</quartz.version>
     <querydsl.version>5.1.0</querydsl.version>
     <shiro.version>2.2.0</shiro.version>
     <siphash.version>3.0.0</siphash.version>
-    <slf4j.version>2.0.17</slf4j.version>
-    <snakeyaml.version>2.5</snakeyaml.version>
-    <spring.version>7.0.3</spring.version>
-    <spring.batch.version>6.0.2</spring.batch.version>
-    <spring.rabbit.version>4.0.1</spring.rabbit.version>
-    <sshd.version>2.16.0</sshd.version>
+    <slf4j.version>2.0.20</slf4j.version>
+    <snakeyaml.version>2.7</snakeyaml.version>
+    <spring.version>7.0.9</spring.version>
+    <spring.batch.version>6.0.5</spring.batch.version>
+    <spring.rabbit.version>4.1.1</spring.rabbit.version>
+    <sshd.version>2.20.0</sshd.version>
     <sun.xml.bind.version>4.0.9</sun.xml.bind.version>
     <sun.xml.ws.version>4.0.5</sun.xml.ws.version>
-    <surefire.version>3.5.3</surefire.version>
+    <surefire.version>3.5.6</surefire.version>
     <syslog4j.version>0.9.30</syslog4j.version>
     <tanukisoft.version>3.5.54</tanukisoft.version>
-    <testng.version>7.11.0</testng.version>
+    <testng.version>7.12.0</testng.version>
     <tyrus.version>2.2.2</tyrus.version>
     <unboundid.ldapsdk.version>7.0.1</unboundid.ldapsdk.version>
   </properties>

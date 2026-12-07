@@ -48,33 +48,35 @@ import org.smallmind.bayeux.oumuamua.server.spi.Transports;
 public class WebsocketProtocol<V extends Value<V>> extends AbstractProtocol<V> {
 
   private final WebSocketTransport<V> webSocketTransport;
-  private final long longPollTimeoutMilliseconds;
+  private final long longPollWindowMilliseconds;
 
   /**
    * Creates the protocol with no additional listeners.
    *
-   * @param longPollTimeoutMilliseconds long-poll timeout stored and exposed via
-   *                                    {@link #getLongPollTimeoutMilliseconds()}; not used by the
-   *                                    websocket transport itself
+   * @param longPollWindowMilliseconds batching window in milliseconds, exposed via
+   *                                    {@link #getLongPollWindowMilliseconds()}, for the deliveries queued
+   *                                    for a websocket session that has been switched to long polling (as
+   *                                    the ack extension does); sessions left streaming never wait on it
    * @param websocketConfiguration      configuration for the underlying {@link WebSocketTransport}
    */
-  public WebsocketProtocol (long longPollTimeoutMilliseconds, WebsocketConfiguration websocketConfiguration) {
+  public WebsocketProtocol (long longPollWindowMilliseconds, WebsocketConfiguration websocketConfiguration) {
 
-    this(longPollTimeoutMilliseconds, websocketConfiguration, null);
+    this(longPollWindowMilliseconds, websocketConfiguration, null);
   }
 
   /**
    * Creates the protocol and registers the supplied listeners.
    *
-   * @param longPollTimeoutMilliseconds long-poll timeout stored and exposed via
-   *                                    {@link #getLongPollTimeoutMilliseconds()}; not used by the
-   *                                    websocket transport itself
+   * @param longPollWindowMilliseconds batching window in milliseconds, exposed via
+   *                                    {@link #getLongPollWindowMilliseconds()}, for the deliveries queued
+   *                                    for a websocket session that has been switched to long polling (as
+   *                                    the ack extension does); sessions left streaming never wait on it
    * @param websocketConfiguration      configuration for the underlying {@link WebSocketTransport}
    * @param listeners                   protocol listeners to register, or {@code null} for none
    */
-  public WebsocketProtocol (long longPollTimeoutMilliseconds, WebsocketConfiguration websocketConfiguration, ProtocolListener<V>[] listeners) {
+  public WebsocketProtocol (long longPollWindowMilliseconds, WebsocketConfiguration websocketConfiguration, ProtocolListener<V>[] listeners) {
 
-    this.longPollTimeoutMilliseconds = longPollTimeoutMilliseconds;
+    this.longPollWindowMilliseconds = longPollWindowMilliseconds;
 
     webSocketTransport = new WebSocketTransport<>(this, websocketConfiguration);
 
@@ -109,14 +111,16 @@ public class WebsocketProtocol<V extends Value<V>> extends AbstractProtocol<V> {
   }
 
   /**
-   * Returns the long-poll timeout value supplied at construction time.
+   * Returns the batching window supplied at construction time. It applies only to a websocket session
+   * that has been switched to long polling, whose deliveries are queued for its {@code /meta/connect}
+   * responses.
    *
-   * @return timeout in milliseconds as configured; not used internally by the websocket transport
+   * @return batching window in milliseconds as configured
    */
   @Override
-  public long getLongPollTimeoutMilliseconds () {
+  public long getLongPollWindowMilliseconds () {
 
-    return longPollTimeoutMilliseconds;
+    return longPollWindowMilliseconds;
   }
 
   /**

@@ -61,7 +61,7 @@ What stays with the caller:
 | Expose the implementation | `responseTransport.register(Interface.class, wiredService)`; the implementation must implement `WiredService`
 | Unit-test without a broker | `MockMessageRouter` + `MockRequestTransport` + `MockResponseTransport`
 | Run over RabbitMQ | `RabbitMQConnector`, `RabbitMQRequestTransport`, `RabbitMQResponseTransport`, `NameConfiguration`
-| Run over Kafka | `KafkaRequestTransport`, `KafkaResponseTransport`, `KafkaConnector`, `KafkaServer...`, `KafkaGroupProtocol`
+| Run over Kafka | `KafkaRequestTransport`, `KafkaResponseTransport`, `KafkaConnector`, `KafkaServer...`, and optionally `KafkaProducerConfiguration`, `KafkaConsumerConfiguration`
 | Run over JMS (Jakarta Messaging 3.x) | `JmsRequestTransport`, `JmsResponseTransport`, `RoutingFactories`, `MessagePolicy`, `ReconnectionPolicy`
 | Flow a tenant/user/trace value through every call | Subclass `WireContext`, `@Wire(adapter = ...)`, `WireContextManager.register("handle", Cls)` on a thread with a `PerApplicationContext` attached, push with `ContextFactory.pushContext(...)`
 | Flow the same kind of value with no push/pop to balance | Subclass `WireScope`, `WireScopeManager.register("handle", Cls)` inside the application's `PerApplicationScope`, bind with `ScopeFactory.callInScope(...)`
@@ -633,9 +633,11 @@ than the one bound on the refreshing thread fails the refresh with
 === Kafka
 
 `org.smallmind.phalanx.wire.transport.kafka`. There is no `Properties`-
-based configuration surface; brokers are passed as `KafkaServer` instances
-and `KafkaConnector` (from `smallmind-kafka-utility`) handles producer,
-consumer, and startup-check mechanics.
+based configuration surface; brokers are passed as `KafkaServer` instances,
+the producer and consumer settings a deployment may choose are passed as a
+`KafkaProducerConfiguration` and a `KafkaConsumerConfiguration`, and
+`KafkaConnector` handles producer, consumer, and startup-check mechanics.
+All of these come from `smallmind-kafka-utility`.
 
 Topic names are derived by `TopicNames` from a fixed prefix of `"wire"`:
 
@@ -665,8 +667,6 @@ KafkaRequestTransport client = new KafkaRequestTransport(
     /* concurrencyLimit         */ 8,
     /* defaultTimeoutSeconds    */ 30L,
     /* startupGracePeriodSeconds */ 15,
-    /* groupProtocol            */ KafkaGroupProtocol.CLASSIC,
-    /* dynamicConsumers         */ true,
     /* perApplicationScope      */ scope,           // <1>
     servers
 );
@@ -678,13 +678,12 @@ KafkaResponseTransport server = new KafkaResponseTransport(
     codec,
     /* concurrencyLimit         */ 8,
     /* startupGracePeriodSeconds */ 15,
-    /* groupProtocol            */ KafkaGroupProtocol.CLASSIC,
-    /* dynamicConsumers         */ true,
     /* perApplicationScope      */ scope,           // <1>
     servers
 );
 ----
-<1> Parameter placed before the `servers` varargs, resolved once by the
+<1> Parameter placed before the `servers` varargs (and before the two
+    configurations, when they are passed), resolved once by the
     constructor on the constructing thread: the scope to bind, or `null`
     to adopt the scope bound on that thread. A scope that differs from the
     one bound there fails the constructor with `ScopeException`. With
@@ -694,23 +693,188 @@ KafkaResponseTransport server = new KafkaResponseTransport(
     <<phalanx-per-application-scope,Per-application scope on transport
     threads>>.
 
-`groupProtocol` is the Kafka consumer group protocol applied to every worker
-consumer: `KafkaGroupProtocol.CLASSIC` (the classic client-side rebalance
-protocol) or `KafkaGroupProtocol.CONSUMER` (the KIP-848 broker-coordinated
-protocol). It comes from `smallmind-kafka-utility`.
+These constructors take no Kafka client settings: every producer and
+consumer the transports create uses the defaults in the two tables below.
+Each transport has one other constructor, which takes a
+`KafkaProducerConfiguration` and a `KafkaConsumerConfiguration` between
+`perApplicationScope` and `servers`:
 
-`dynamicConsumers` selects Kafka group membership for those same consumers.
-`true` joins every consumer group as a dynamic member: no
-`group.instance.id` is set, and a consumer leaves its group the moment it
-is closed, so a node's talk partitions are reassigned immediately on
-shutdown. `false` joins as a static member identified by
-`<nodeName>-<workerIndex>`; a node that restarts under the same `nodeName`
-within the session timeout reclaims its talk partitions without
-rebalancing the rest of the group, but the partitions of a node that goes
-away are held unread for that same timeout. Use `true` for deployments
-whose node identity changes on every restart (a Kubernetes `Deployment`,
-for example) and `false` only when `nodeName` is stable across restarts
-and rebalance avoidance is worth the delayed reassignment.
+[source,java]
+----
+KafkaProducerConfiguration producerConfiguration = new KafkaProducerConfiguration();
+KafkaConsumerConfiguration consumerConfiguration = new KafkaConsumerConfiguration();
+
+producerConfiguration.setCompressionType(KafkaCompressionType.LZ4);    // <1>
+consumerConfiguration.setGroupProtocol(KafkaGroupProtocol.CONSUMER);   // <1>
+
+KafkaResponseTransport server = new KafkaResponseTransport(
+    /* nodeName                 */ "orders-worker",
+    /* serviceGroup             */ "default",
+    InvocationWorker.class,
+    codec,
+    /* concurrencyLimit         */ 8,
+    /* startupGracePeriodSeconds */ 15,
+    /* perApplicationScope      */ scope,
+    /* producerConfiguration    */ producerConfiguration,   // <2>
+    /* consumerConfiguration    */ consumerConfiguration,   // <2>
+    servers
+);
+----
+<1> Only the properties that should differ are set; every other property
+    keeps its default.
+<2> The two configurations are passed together, producer first, and
+    `KafkaRequestTransport` takes them in the same position. A `null`
+    reference in either position is treated as a configuration on which
+    nothing has been set; to leave both at their defaults, use the shorter
+    constructor rather than a literal `null, null`, which matches both
+    constructors when the servers are listed individually and does not
+    compile.
+
+In Spring XML each configuration is a bean with one `property` per setting
+that should differ, referenced from the transport's constructor arguments.
+The shipped `org/smallmind/phalanx/wire/rabbitmq-wire.xml` declares both
+Kafka transports this way:
+
+[source,xml]
+----
+<bean id="kafkaProducerConfiguration" class="org.smallmind.kafka.utility.KafkaProducerConfiguration"/>
+
+<bean id="kafkaConsumerConfiguration" class="org.smallmind.kafka.utility.KafkaConsumerConfiguration">
+  <property name="groupProtocol" value="CONSUMER"/>
+  <property name="dynamic" value="true"/>
+</bean>
+
+<bean id="kafkaRequestTransport" class="org.smallmind.phalanx.wire.transport.kafka.KafkaRequestTransport" destroy-method="close">
+  <constructor-arg index="0" name="nodeName" value="guid/host/pod"/>
+  <constructor-arg index="1" name="signalCodec" ref="jsonSignalCodec"/>
+  <constructor-arg index="2" name="concurrencyLimit" value="${wire.concurrency_limit}"/>
+  <constructor-arg index="3" name="defaultTimeoutSeconds" value="${wire.default_timeout_seconds}"/>
+  <constructor-arg index="4" name="startupGracePeriodSeconds" value="10"/>
+  <constructor-arg index="5" name="perApplicationScope"><null/></constructor-arg>
+  <constructor-arg index="6" name="producerConfiguration" ref="kafkaProducerConfiguration"/>
+  <constructor-arg index="7" name="consumerConfiguration" ref="kafkaConsumerConfiguration"/>
+  <constructor-arg index="8" name="servers">
+    <bean class="org.smallmind.kafka.utility.KafkaServerFactoryBean">
+      <property name="serverPattern" value="localhost:9094"/>
+      <property name="serverSpread" value=""/>
+    </bean>
+  </constructor-arg>
+</bean>
+----
+
+Omitting the `producerConfiguration` and `consumerConfiguration` arguments,
+and numbering `servers` directly after `perApplicationScope`, selects the
+constructor that uses the defaults throughout.
+
+The producer configuration applies to every producer a transport creates:
+the request producers of a `KafkaRequestTransport` and the response
+producers of a `KafkaResponseTransport`.
+
+[cols="2,2,4",options="header"]
+|===
+| Property | Default | What it decides
+
+| `acknowledgment`
+| `KafkaAcknowledgment.NONE`
+| How many broker acknowledgments a send waits for: `NONE`, `LEADER`, or
+  `ALL`.
+
+| `compressionType`
+| `KafkaCompressionType.NONE`
+| The codec record batches are compressed with: `NONE`, `GZIP`, `SNAPPY`,
+  `LZ4`, or `ZSTD`.
+
+| `lingerMilliseconds`
+| `0`
+| How long a record is held back so that later records can share its
+  batch. A linger adds up to that long to every request and every
+  response.
+
+| `batchSizeBytes`
+| `16384`
+| The largest batch built for one partition.
+
+| `deliveryTimeoutMilliseconds`
+| `500`
+| How long the producer may take to send a record before it drops it. Must
+  be at least `lingerMilliseconds + requestTimeoutMilliseconds`.
+
+| `requestTimeoutMilliseconds`
+| `500`
+| How long the producer waits for a broker to answer a request.
+|===
+
+The transports do not wait on the outcome of a send, at any
+`acknowledgment` level. A record the producer drops is not reported to the
+caller: an `@InOut` or `@Whisper` call whose request or response was
+dropped ends in the caller's timeout, and an `@InOnly` or `@Shout` message
+is lost.
+
+A producer configuration is not checked when the transport is constructed.
+Producers are created on the first send to each topic, and a configuration
+whose `deliveryTimeoutMilliseconds` is less than
+`lingerMilliseconds + requestTimeoutMilliseconds` is rejected there with an
+`IllegalArgumentException`. On a request transport every proxy call throws
+it; on a response transport it is logged at ERROR in place of every reply,
+so the service method runs and its caller times out.
+
+The consumer configuration applies to every consumer a transport creates:
+the response consumers of a `KafkaRequestTransport` and the whisper, talk,
+and shout consumers of a `KafkaResponseTransport`.
+
+[cols="2,2,4",options="header"]
+|===
+| Property | Default | What it decides
+
+| `groupProtocol`
+| `KafkaGroupProtocol.CLASSIC`
+| The consumer group protocol: `CLASSIC` (the classic client-side rebalance
+  protocol) or `CONSUMER` (the KIP-848 broker-coordinated protocol), which
+  the brokers must support.
+
+| `dynamic`
+| `true`
+| Whether consumers join their groups as dynamic members (`true`) or as
+  static members identified by `<nodeName>-<workerIndex>` (`false`); see
+  below.
+
+| `maxPollRecords`
+| `500`
+| The most records a consumer worker takes from one poll. The worker hands
+  on every one of them before it polls again or yields to a `pause()` or
+  `play()`.
+
+| `fetchMinBytes`
+| `1`
+| How much data the broker gathers before it answers a fetch. At `1` a
+  record is delivered as soon as it arrives.
+
+| `fetchMaxWaitMilliseconds`
+| `500`
+| The longest the broker holds a fetch that has not gathered
+  `fetchMinBytes`. With a larger `fetchMinBytes` it is the most a request
+  or response is held back when traffic is light.
+|===
+
+A transport keeps the configurations it is given and reads them whenever
+it creates a producer or a consumer, so treat a configuration as fixed once
+it has been handed to a transport. One instance may be shared by any number
+of transports. xref:KAFKA.adoc[The Kafka chapter] describes each property,
+the Kafka client setting behind it, and the client settings that cannot be
+changed.
+
+`dynamic` selects Kafka group membership. `true`, the default, joins every
+consumer group as a dynamic member: no `group.instance.id` is set, and a
+consumer leaves its group the moment it is closed, so a node's talk
+partitions are reassigned immediately on shutdown. `false` joins as a
+static member identified by `<nodeName>-<workerIndex>`; a node that
+restarts under the same `nodeName` within the session timeout reclaims its
+talk partitions without rebalancing the rest of the group, but the
+partitions of a node that goes away are held unread for that same timeout.
+Keep the default for deployments whose node identity changes on every
+restart (a Kubernetes `Deployment`, for example) and set `false` only when
+`nodeName` is stable across restarts and rebalance avoidance is worth the
+delayed reassignment.
 
 Consumer groups are derived from the constructor arguments as follows:
 
@@ -740,11 +904,11 @@ Consumer groups are derived from the constructor arguments as follows:
   response topic.
 |===
 
-When `dynamicConsumers` is `false`, every consumer carries
+When `dynamic` is `false`, every consumer carries
 `<nodeName>-<workerIndex>` as its Kafka `group.instance.id`; the index
 keeps a node's own workers distinct, so the only collision that can occur
 is between nodes. Two operational requirements follow (neither applies
-when `dynamicConsumers` is `true`):
+when `dynamic` is `true`):
 
 * `nodeName` must be unique across every node in a service group. The
   talk group spans nodes, and Kafka allows only one live member per
@@ -1147,8 +1311,9 @@ call `handleDelivery`), the JMS provider's delivery threads (which call
 
 Each RabbitMQ, Kafka, and JMS transport constructor therefore accepts an
 `org.smallmind.nutsnbolts.scope.PerApplicationScope` (the last parameter,
-except on the Kafka transports where it precedes the `servers` varargs),
-as does `WorkManager`. The mock transports take none: `MockMessageRouter`
+except on the Kafka transports where it precedes the `servers` varargs
+and, when they are passed, the two client configurations), as does
+`WorkManager`. The mock transports take none: `MockMessageRouter`
 takes the scope and hands the settled result to the `MockQueue` /
 `MockTopic` it builds, whose dispatch threads run inside it. The parameter
 has no scope-less overload; each of those constructors settles the scope
@@ -1339,12 +1504,24 @@ topic while the client publishes to the new one. Coordinate the rollover.
 
 **Kafka talk calls time out intermittently; `FencedInstanceIdException`
 in the server logs.**
-Two response transports in the same service group were started with
-`dynamicConsumers=false` and the same `nodeName`. `nodeName` prefixes the
-Kafka `group.instance.id` (`<nodeName>-<workerIndex>`), and the talk group
-spans nodes, so each worker on one node fences its counterpart on the
-other in a loop. Give every node in the service group a distinct
-`nodeName`, or switch to `dynamicConsumers=true`.
+Two response transports in the same service group were started with a
+`KafkaConsumerConfiguration` whose `dynamic` is `false` and the same
+`nodeName`. `nodeName` prefixes the Kafka `group.instance.id`
+(`<nodeName>-<workerIndex>`), and the talk group spans nodes, so each
+worker on one node fences its counterpart on the other in a loop. Give
+every node in the service group a distinct `nodeName`, or leave `dynamic`
+at its default of `true`.
+
+**Kafka calls fail with `IllegalArgumentException` reporting that the
+delivery timeout must be at least the linger plus the request timeout.**
+The `KafkaProducerConfiguration` handed to the transport has a
+`deliveryTimeoutMilliseconds` below
+`lingerMilliseconds + requestTimeoutMilliseconds`. The transport
+constructs normally and the failure appears on the first send: thrown from
+every proxy call when the request transport holds the configuration, or
+logged at ERROR on the server, with every `@InOut` and `@Whisper` caller
+timing out, when the response transport does. Raise the delivery timeout
+together with the linger or the request timeout.
 
 **Every Kafka talk call lands on one node.**
 `wire-talk-<serviceGroup>` has too few partitions for the group — often

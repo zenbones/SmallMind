@@ -399,13 +399,16 @@ public class OumuamuaSession<V extends Value<V>> extends AbstractAttributed impl
 
   /**
    * Retrieves the next pending long-poll packet, blocking until one is available or the timeout
-   * elapses.  The packet is run through the listener chain before being returned.
+   * elapses.  The packet is run through the listener chain before being returned, and a packet the
+   * chain suppresses is passed over in favor of the next one queued.  Should the chain suppress more
+   * packets between waits than the deque can hold, which happens only when a listener queues packets
+   * for this session from within the chain, the call gives up and leaves the rest queued.
    *
    * @param timeout maximum time to wait
    * @param unit    unit for {@code timeout}
    * @return the next packet from the deque, processed by session listeners, or {@code null} if the
-   * timeout expires or the session transitions to {@link SessionState#DISCONNECTED} before a packet
-   * arrives
+   * deque is empty once the timeout has expired or the session has transitioned to
+   * {@link SessionState#DISCONNECTED}, or if the call gave up passing over suppressed packets
    * @throws InterruptedException if the calling thread is interrupted while waiting
    */
   @Override
@@ -413,26 +416,38 @@ public class OumuamuaSession<V extends Value<V>> extends AbstractAttributed impl
     throws InterruptedException {
 
     long remainingNanoseconds = unit.toNanos(timeout);
+    int suppressedCount = 0;
 
     longPollLock.lock();
 
     try {
-      Pair<Session<V>, Packet<V>> enqueuedPair;
+      while (true) {
 
-      do {
-        if ((enqueuedPair = longPollDeque.pollFirst()) == null) {
-          if (remainingNanoseconds > 0) {
-            remainingNanoseconds = notEmptyCondition.awaitNanos(remainingNanoseconds);
-          }
-        } else {
+        Pair<Session<V>, Packet<V>> enqueuedPair;
+
+        if ((enqueuedPair = longPollDeque.pollFirst()) != null) {
+
+          Packet<V> processedPacket;
+
           --longPollQueueSize;
 
           // No need to re-freeze these packets, as they were frozen upon entering this session, and will be seen only by this connection
-          return onProcessing(enqueuedPair.first(), enqueuedPair.second());
-        }
-      } while ((remainingNanoseconds > 0) && (!SessionState.DISCONNECTED.equals(stateRef.get())));
+          if ((processedPacket = onProcessing(enqueuedPair.first(), enqueuedPair.second())) != null) {
 
-      return null;
+            return processedPacket;
+          } else if (++suppressedCount > maxLongPollQueueSize) {
+            // The deque holds no more than the maximum while the lock is held, so the excess was put back by a listener, and the rest is left for a later call
+            return null;
+          }
+        } else if ((remainingNanoseconds <= 0) || SessionState.DISCONNECTED.equals(stateRef.get())) {
+
+          return null;
+        } else {
+          // The deque is checked again after every wait, so a packet that lands as the timeout expires is still returned
+          remainingNanoseconds = notEmptyCondition.awaitNanos(remainingNanoseconds);
+          suppressedCount = 0;
+        }
+      }
     } finally {
       longPollLock.unlock();
     }

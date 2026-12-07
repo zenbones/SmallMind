@@ -33,7 +33,9 @@
 package org.smallmind.phalanx.wire.transport.kafka;
 
 import java.util.HashMap;
+import org.smallmind.kafka.utility.KafkaConsumerConfiguration;
 import org.smallmind.kafka.utility.KafkaGroupProtocol;
+import org.smallmind.kafka.utility.KafkaProducerConfiguration;
 import org.smallmind.kafka.utility.KafkaServer;
 import org.smallmind.nutsnbolts.context.PerApplicationContext;
 import org.smallmind.phalanx.wire.Talking;
@@ -64,6 +66,16 @@ public class KafkaClosedTransportIntegrationTest extends AbstractGroundwaterTest
     super(DockerApplication.KAFKA);
   }
 
+  private static KafkaConsumerConfiguration consumerProtocolConfiguration () {
+
+    KafkaConsumerConfiguration consumerConfiguration = new KafkaConsumerConfiguration();
+
+    consumerConfiguration.setGroupProtocol(KafkaGroupProtocol.CONSUMER);
+    consumerConfiguration.setDynamic(true);
+
+    return consumerConfiguration;
+  }
+
   @BeforeClass
   @Override
   public void beforeClass ()
@@ -87,7 +99,7 @@ public class KafkaClosedTransportIntegrationTest extends AbstractGroundwaterTest
   public void testRequestTransmitAfterCloseThrows ()
     throws Throwable {
 
-    KafkaRequestTransport requestTransport = new KafkaRequestTransport("kafka-closed-client", signalCodec, 1, 30L, 30, KafkaGroupProtocol.CONSUMER, true, null, new KafkaServer("localhost", 9094));
+    KafkaRequestTransport requestTransport = new KafkaRequestTransport("kafka-closed-client", signalCodec, 1, 30L, 30, null, new KafkaProducerConfiguration(), consumerProtocolConfiguration(), new KafkaServer("localhost", 9094));
 
     requestTransport.close();
 
@@ -98,7 +110,7 @@ public class KafkaClosedTransportIntegrationTest extends AbstractGroundwaterTest
   public void testResponseTransmitAfterCloseThrows ()
     throws Throwable {
 
-    KafkaResponseTransport responseTransport = new KafkaResponseTransport("kafka-closed-worker", "default", InvocationWorker.class, signalCodec, 1, 30, KafkaGroupProtocol.CONSUMER, true, null, new KafkaServer("localhost", 9094));
+    KafkaResponseTransport responseTransport = new KafkaResponseTransport("kafka-closed-worker", "default", InvocationWorker.class, signalCodec, 1, 30, null, new KafkaProducerConfiguration(), consumerProtocolConfiguration(), new KafkaServer("localhost", 9094));
 
     responseTransport.close();
 

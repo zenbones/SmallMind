@@ -356,7 +356,7 @@ public class MetaPublishTest {
     }
 
     @Override
-    public long getLongPollTimeoutMilliseconds () {
+    public long getLongPollWindowMilliseconds () {
 
       return 0L;
     }

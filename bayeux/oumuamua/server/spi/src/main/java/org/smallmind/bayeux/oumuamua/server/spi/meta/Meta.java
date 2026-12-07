@@ -180,7 +180,16 @@ public enum Meta {
   /**
    * Handles {@code /meta/connect}: verifies handshake state and transport compatibility, transitions
    * the session to {@code CONNECTED} on first connect, and performs a long-poll loop when the
-   * transport supports it — blocking until queued messages arrive or the timeout elapses.
+   * session is long polling.
+   *
+   * <p>The loop holds the response while the session's queue is empty, for up to the server's session
+   * connect interval. Once a message has been taken from the queue the response is held, collecting
+   * further messages, only until {@link Protocol#getLongPollWindowMilliseconds()} after this connect
+   * arrived; a connect that has already been held that long when its first message arrives is not held
+   * any further. When the hold ends, whatever is already queued is taken without waiting, in no more
+   * polls than {@link Session#getMaxLongPollQueueSize()}, and the response is returned. A numeric
+   * {@code advice.timeout} on the request replaces both durations for that request: the response is
+   * then held until that long after the connect arrived, whether or not messages have been collected.
    */
   CONNECT(DefaultRoute.CONNECT_ROUTE) {
     public <V extends Value<V>> Packet<V> process (Protocol<V> protocol, Route route, Server<V> server, Session<V> session, Message<V> request)
@@ -201,36 +210,34 @@ public enum Meta {
 
           Message<V> responseMessage = constructConnectSuccessResponse(server, route.getPath(), request.getId(), session.getId(), 0);
           LinkedList<Message<V>> enqueuedMessageList = null;
+          Packet<V> enqueuedPacket;
           boolean initial = true;
           boolean timeoutAdvised = false;
           boolean connected = SessionState.CONNECTED.equals(session.getState());
-          long longPollTimeoutMilliseconds = getLongPollTimeoutMilliseconds(request);
+          int drainPollCount = 0;
+          long longPollWindowMilliseconds = getAdvisedTimeoutMilliseconds(request);
           long remainingMilliseconds = 0;
           long connectStartTime = System.currentTimeMillis();
-          long firstPollTime = connectStartTime;
 
-          if (longPollTimeoutMilliseconds < 0) {
-            longPollTimeoutMilliseconds = Math.max(0, protocol.getLongPollTimeoutMilliseconds());
+          if (longPollWindowMilliseconds < 0) {
+            longPollWindowMilliseconds = Math.max(0, protocol.getLongPollWindowMilliseconds());
           } else {
             timeoutAdvised = true;
           }
 
           do {
-
-            Packet<V> enqueuedPacket;
-
-            if ((enqueuedPacket = session.poll(connected ? initial ? timeoutAdvised ? longPollTimeoutMilliseconds : sessionConnectIntervalMilliseconds : remainingMilliseconds : 0, TimeUnit.MILLISECONDS)) != null) {
+            if ((enqueuedPacket = session.poll(connected ? initial ? timeoutAdvised ? longPollWindowMilliseconds : sessionConnectIntervalMilliseconds : remainingMilliseconds : 0, TimeUnit.MILLISECONDS)) != null) {
               if (enqueuedPacket.getMessages() != null) {
                 if (enqueuedMessageList == null) {
                   enqueuedMessageList = new LinkedList<>();
-                  firstPollTime = System.currentTimeMillis();
                 }
                 enqueuedMessageList.addAll(Arrays.asList(enqueuedPacket.getMessages()));
               }
             }
 
             initial = false;
-          } while ((connected = SessionState.CONNECTED.equals(session.getState())) && ((remainingMilliseconds = (timeoutAdvised ? longPollTimeoutMilliseconds + connectStartTime : ((enqueuedMessageList == null) || enqueuedMessageList.isEmpty()) ? sessionConnectIntervalMilliseconds + connectStartTime : longPollTimeoutMilliseconds + firstPollTime) - System.currentTimeMillis()) > 0));
+            // The hold runs from connect arrival; once spent, the packet test keeps draining without waiting, for no more polls than the queue can hold. It must come last: the next poll reads 'connected' and 'remainingMilliseconds', so short-circuiting must never skip their assignment
+          } while ((connected = SessionState.CONNECTED.equals(session.getState())) && (((remainingMilliseconds = Math.max(0, ((timeoutAdvised || ((enqueuedMessageList != null) && (!enqueuedMessageList.isEmpty()))) ? longPollWindowMilliseconds : sessionConnectIntervalMilliseconds) + connectStartTime - System.currentTimeMillis())) > 0) || ((enqueuedPacket != null) && (drainPollCount++ < session.getMaxLongPollQueueSize()))));
 
           if (enqueuedMessageList == null) {
             messages = new Message[] {responseMessage};
@@ -258,7 +265,7 @@ public enum Meta {
      * @param <V>     value type
      * @return the client-specified long-poll timeout in milliseconds, or {@code -1} when absent or malformed
      */
-    private <V extends Value<V>> long getLongPollTimeoutMilliseconds (Message<V> request) {
+    private <V extends Value<V>> long getAdvisedTimeoutMilliseconds (Message<V> request) {
 
       ObjectValue<V> adviceValue;
 

@@ -12,7 +12,7 @@ The `smallmind-kafka` module is a thin, opinionated facade over the stock
 https://kafka.apache.org/[Apache Kafka] `kafka-clients` library. It is
 organized as a single publishable artifact today:
 
-* **`kafka-utility`** — four small classes that solve the recurring integration
+* **`kafka-utility`** — a few small classes that solve the recurring integration
   chores that the `kafka-clients` API expects every caller to redo: assembling
   a bootstrap server string from a set of broker descriptors, spinning up a
   short-lived `AdminClient` for a single operation, creating producers and
@@ -23,7 +23,9 @@ organized as a single publishable artifact today:
 The module is small by design: one value object (`KafkaServer`), one Spring
 `FactoryBean` that expands a pattern into an array of those value objects
 (`KafkaServerFactoryBean`), one factory for client objects (`KafkaConnector`),
-one formatted exception (`KafkaConnectionException`), and one reference-only
+two beans that carry the producer and consumer settings a caller may choose
+(`KafkaProducerConfiguration`, `KafkaConsumerConfiguration`), one formatted
+exception (`KafkaConnectionException`), and one reference-only
 class that documents recommended broker-side settings as a comment block
 (`KafkaConfiguration`). It exists to turn "create a producer, create a
 consumer, check the cluster is up" into a handful of lines of calling code
@@ -54,7 +56,7 @@ it ends up writing the same glue:
    producers and consumers implicitly rely on, so the tuning conversation
    does not get re-litigated in each team's design review.
 
-`smallmind-kafka` assembles (1) through (4) once, as a four-class Java
+`smallmind-kafka` assembles (1) through (4) once, as a small Java
 facade, and solves (5) with a reference class whose body is a commented
 broker config template. A caller that needs a producer writes:
 
@@ -89,7 +91,11 @@ Producer<Long, byte[]> producer =
 * **Vends pre-configured producers and consumers** whose defaults match a
   specific use profile: low-latency `Long`-keyed telemetry with `byte[]`
   payloads, fire-and-forget reliability on the producer side, manual offset
-  commits on the consumer side.
+  commits on the consumer side. A caller that sets nothing gets that
+  profile; a `KafkaProducerConfiguration` or `KafkaConsumerConfiguration`
+  handed to the factory method moves the acknowledgment level,
+  compression, batching, timeouts, group protocol, group membership, and
+  fetch behavior off it.
 * **Runs one-off admin operations** through `invokeAdminClient`, a
   function-style helper that opens an `AdminClient`, passes it to a caller
   lambda, and closes it on return.
@@ -144,13 +150,39 @@ Producer<Long, byte[]> producer =
 | Factory for all client objects that share a single bootstrap server
   string. Supplies `check`, `invokeAdminClient`, `createProducer`, and
   `createConsumer`. Holds no client state; each call constructs a new
-  client.
+  client. `createProducer` and `createConsumer` each come in two forms:
+  one that takes a configuration, and one that takes none and uses the
+  defaults.
+
+| `KafkaProducerConfiguration`
+| Bean carrying the producer settings a caller may choose:
+  `acknowledgment`, `compressionType`, `lingerMilliseconds`,
+  `batchSizeBytes`, `deliveryTimeoutMilliseconds`, and
+  `requestTimeoutMilliseconds`. Every property has a default; passed to
+  `createProducer`.
+
+| `KafkaConsumerConfiguration`
+| Bean carrying the consumer settings a caller may choose:
+  `groupProtocol`, `dynamic`, `maxPollRecords`, `fetchMinBytes`, and
+  `fetchMaxWaitMilliseconds`. Every property has a default; passed to
+  `createConsumer`.
+
+| `KafkaAcknowledgment`
+| Enum selecting how many broker acknowledgments a send waits for,
+  written to `acks`: `NONE` (`0`), `LEADER` (`1`), or `ALL` (`all`).
+  `getCode()` returns the string Kafka expects.
+
+| `KafkaCompressionType`
+| Enum selecting the codec a producer compresses its batches with,
+  written to `compression.type`: `NONE`, `GZIP`, `SNAPPY`, `LZ4`, or
+  `ZSTD`. `getCode()` returns the string Kafka expects.
 
 | `KafkaGroupProtocol`
-| Enum selecting the consumer group protocol `createConsumer` writes to
-  `group.protocol`: `CLASSIC` (`classic`, the client-side rebalance
-  protocol) or `CONSUMER` (`consumer`, the KIP-848 broker-coordinated
-  protocol). `getCode()` returns the string Kafka expects.
+| Enum selecting the consumer group protocol, set on
+  `KafkaConsumerConfiguration` and written to `group.protocol`:
+  `CLASSIC` (`classic`, the client-side rebalance protocol) or
+  `CONSUMER` (`consumer`, the KIP-848 broker-coordinated protocol).
+  `getCode()` returns the string Kafka expects.
 
 | `KafkaConnectionException`
 | Checked exception thrown by `KafkaConnector.check` when no broker can be
@@ -177,18 +209,29 @@ Bootstrap server list::
     discover the rest — but listing every known broker makes the client
     robust against any single entry being down during startup.
 
+Client configuration::
+    The settings a deployment may choose for the producers and
+    consumers it creates, carried by `KafkaProducerConfiguration` and
+    `KafkaConsumerConfiguration`. Both are plain beans in which every
+    property has a default, so a caller that sets nothing — or passes
+    no configuration at all — gets a working client. What identifies
+    one client (client id, instance id, group id, topics) is not part
+    of a configuration; it is passed to the factory method on each
+    call. Every setting outside the two beans is fixed by the factory.
+
 Fire-and-forget telemetry::
-    The reliability profile baked into `createProducer`: `acks=0` (the
-    producer does not wait for any broker acknowledgement),
-    `retries=0` (a send that fails is simply dropped), and
-    `delivery.timeout.ms=500` (any send that has not reached the broker
-    in half a second is abandoned). This is the right setting for
-    high-volume, loss-tolerant streams — click events, heartbeats,
-    metrics — and the wrong setting for data whose loss is observable to
-    a user. The profile is intentionally *not* configurable through
-    `KafkaConnector`; a service that needs durable semantics should build
-    its own `Properties` rather than subverting a factory whose name
-    implies a specific profile.
+    The reliability profile `createProducer` applies when nothing is
+    set: `acks=0` (the producer does not wait for any broker
+    acknowledgement), `retries=0` (a send that fails is simply
+    dropped), and `delivery.timeout.ms=500` (any send that has not
+    reached the broker in half a second is abandoned). This is the
+    right setting for high-volume, loss-tolerant streams — click
+    events, heartbeats, metrics — and the wrong setting for data whose
+    loss is observable to a user. A `KafkaProducerConfiguration` can raise
+    the acknowledgment level and lengthen the timeouts, but
+    `retries=0` and `enable.idempotence=false` are fixed; a service
+    that needs retried or idempotent sends should build its own
+    `Properties`.
 
 Manual offset commit::
     The consumer profile baked into `createConsumer`:
@@ -201,27 +244,28 @@ Manual offset commit::
     the backlog.
 
 Group protocol::
-    Every `createConsumer` call takes a `KafkaGroupProtocol` and writes
-    it to `group.protocol`. `CLASSIC` is the client-side rebalance
-    protocol every broker understands. `CONSUMER` is the KIP-848
-    broker-coordinated protocol; it requires a broker with the new group
-    coordinator enabled (Kafka 4.0 and later by default, or 3.7–3.9 with
-    `group.coordinator.rebalance.protocols` including `consumer`). The
-    factory does not pick one for you because it cannot know which
-    broker it will be pointed at; the choice is part of the caller's
-    deployment contract. Under `CLASSIC` the factory also pins
+    `KafkaConsumerConfiguration.groupProtocol` is written to
+    `group.protocol`. `CLASSIC`, the default, is the client-side
+    rebalance protocol every broker understands. `CONSUMER` is the
+    KIP-848 broker-coordinated protocol; it requires a broker with the
+    new group coordinator enabled (Kafka 4.0 and later by default, or
+    3.7–3.9 with `group.coordinator.rebalance.protocols` including
+    `consumer`). The choice has to match the brokers the connector is
+    pointed at, which makes it part of the caller's deployment
+    contract. Under `CLASSIC` the factory also pins
     `heartbeat.interval.ms=3000` and `session.timeout.ms=45000`; under
     `CONSUMER` those two values are broker-owned and the client is
     forbidden from setting them.
 
 Static versus dynamic membership::
-    `createConsumer` takes a `dynamic` flag. When it is `false` the
-    consumer joins as a static member with `group.instance.id` set from
-    `instanceId`. A static member that restarts within the session
-    timeout reclaims its previous partition assignment without
-    triggering a rebalance of the whole group — but because a static
-    member does not leave the group on `close()`, its partitions are
-    also held unread for that same window whenever it goes away. The id
+    `KafkaConsumerConfiguration.dynamic` chooses between the two and
+    defaults to `true`. When it is `false` the consumer joins as a
+    static member with `group.instance.id` set from `instanceId`. A
+    static member that restarts within the session timeout reclaims
+    its previous partition assignment without triggering a rebalance
+    of the whole group — but because a static member does not leave
+    the group on `close()`, its partitions are also held unread for
+    that same window whenever it goes away. The id
     must be unique among live members of the group; two running
     consumers sharing an `instanceId` fence each other out with
     `FencedInstanceIdException`. Under `CLASSIC` the reclaim window is
@@ -376,9 +420,9 @@ public class HeartbeatEmitter {
 ----
 <1> `"heartbeat"` becomes the `client.id` the broker will report in its JMX
     metrics. Pick a name that identifies the sender, not the topic.
-<2> No `get()` on the returned `Future`: with `acks=0` there is nothing to
-    wait for. The send either makes it onto the wire before the producer is
-    closed or it does not.
+<2> No `get()` on the returned `Future`: with the default `acks=0` there
+    is nothing to wait for. The send either makes it onto the wire before
+    the producer is closed or it does not.
 
 [IMPORTANT]
 ====
@@ -401,18 +445,15 @@ import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.TopicPartition;
 import org.smallmind.kafka.utility.KafkaConnector;
-import org.smallmind.kafka.utility.KafkaGroupProtocol;
 
 public class HeartbeatSink {
 
   public void run (KafkaConnector connector) {
 
     try (Consumer<Long, byte[]> consumer =
-             connector.createConsumer(KafkaGroupProtocol.CLASSIC,               <1>
-                                      "heartbeat-sink-1",                       <2>
-                                      "heartbeat-reader", "heartbeat-sink",     <3>
-                                      false,                                    <4>
-                                      "service.heartbeat")) {                   <5>
+             connector.createConsumer("heartbeat-sink-1",                       <1>
+                                      "heartbeat-reader", "heartbeat-sink",     <2>
+                                      "service.heartbeat")) {                   <3>
 
       while (!Thread.currentThread().isInterrupted()) {
         ConsumerRecords<Long, byte[]> batch = consumer.poll(Duration.ofSeconds(1));
@@ -422,7 +463,7 @@ public class HeartbeatSink {
         }
 
         if (!batch.isEmpty()) {
-          consumer.commitSync();                                                <6>
+          consumer.commitSync();                                                <4>
         }
       }
     }
@@ -431,25 +472,20 @@ public class HeartbeatSink {
   private void process (Long nodeId, byte[] payload) { /* ... */ }
 }
 ----
-<1> The consumer group protocol. `CLASSIC` works against any broker;
-    `CONSUMER` (KIP-848) needs a broker with the new group coordinator
-    enabled and otherwise fails at startup with
-    `UnsupportedVersionException`.
-<2> `group.instance.id`, used only because `dynamic` is `false` below.
-    Must be unique among the live members of the group; a restart
-    presenting the same id within the session timeout reclaims its
-    partitions without a rebalance.
-<3> `client.id` (reported to the broker) and `group.id` (the consumer
+<1> The instance id. With no configuration the consumer joins its group
+    as a dynamic member under the classic group protocol, which works
+    against any broker and does not use the instance id. The id becomes
+    `group.instance.id` when a `KafkaConsumerConfiguration` selects
+    static membership; see
+    <<client-configuration,Tuning a producer or consumer>>.
+<2> `client.id` (reported to the broker) and `group.id` (the consumer
     group). Two consumers sharing a `group.id` partition the topic between
     themselves; a second `group.id` receives its own independent stream of
     every record.
-<4> Static membership. Pass `true` instead for a dynamic member, which
-    ignores `instanceId`, gets a fresh member id on every join, and leaves
-    the group the moment it is closed.
-<5> The vararg topic list subscribes immediately. Passing zero topics here
+<3> The vararg topic list subscribes immediately. Passing zero topics here
     is legal and leaves the consumer unsubscribed; callers then use
     `consumer.assign(...)` for manual partition control.
-<6> Explicit commit. Because the factory sets `enable.auto.commit=false`,
+<4> Explicit commit. Because the factory sets `enable.auto.commit=false`,
     failing to commit here means the next `poll` after a restart will
     re-deliver the same batch — which is exactly the point.
 
@@ -541,7 +577,7 @@ KafkaConnector connector = new KafkaConnector(servers).check(30);
 
 Producer<Long, byte[]> orders      = connector.createProducer("order-ingest");
 Producer<Long, byte[]> metrics     = connector.createProducer("metrics-ingest");
-Consumer<Long, byte[]> orderReader = connector.createConsumer(KafkaGroupProtocol.CLASSIC, null, "order-reader", "order-service", true, "orders");
+Consumer<Long, byte[]> orderReader = connector.createConsumer("order-reader-1", "order-reader", "order-service", "orders");
 ----
 
 Each call returns a fresh, independent client. They do not share any
@@ -549,14 +585,117 @@ underlying network resource — every `KafkaProducer` and `KafkaConsumer`
 opens its own connection pool — but they do share the bootstrap list,
 which is the only state the connector holds.
 
+The `createConsumer` overload used here takes no configuration. Its
+consumer joins the group as a dynamic member, which does not use the
+instance id passed as the first argument; see
+<<factory-methods,Factory methods>>.
+
+[[client-configuration]]
+=== Tuning a producer or consumer
+
+Every setting the factory lets a caller choose has a default, so
+`createProducer(clientId)` and the `createConsumer` overload without a
+configuration work with nothing set. To move a client off a default,
+set that property on a `KafkaProducerConfiguration` or
+`KafkaConsumerConfiguration` and pass the configuration to the factory
+method. Properties left alone keep their defaults.
+
+[source,java]
+----
+import org.smallmind.kafka.utility.KafkaAcknowledgment;
+import org.smallmind.kafka.utility.KafkaCompressionType;
+import org.smallmind.kafka.utility.KafkaConsumerConfiguration;
+import org.smallmind.kafka.utility.KafkaGroupProtocol;
+import org.smallmind.kafka.utility.KafkaProducerConfiguration;
+
+KafkaProducerConfiguration producerConfiguration = new KafkaProducerConfiguration();
+
+producerConfiguration.setAcknowledgment(KafkaAcknowledgment.LEADER);    <1>
+producerConfiguration.setCompressionType(KafkaCompressionType.LZ4);     <2>
+producerConfiguration.setLingerMilliseconds(20);                        <3>
+producerConfiguration.setRequestTimeoutMilliseconds(2000);
+producerConfiguration.setDeliveryTimeoutMilliseconds(2020);             <4>
+
+Producer<Long, byte[]> orders =
+    connector.createProducer("order-ingest", producerConfiguration);
+
+KafkaConsumerConfiguration consumerConfiguration = new KafkaConsumerConfiguration();
+
+consumerConfiguration.setGroupProtocol(KafkaGroupProtocol.CONSUMER);    <5>
+consumerConfiguration.setDynamic(false);                                <6>
+consumerConfiguration.setMaxPollRecords(100);                           <7>
+
+Consumer<Long, byte[]> orderReader =
+    connector.createConsumer(consumerConfiguration, "order-reader-1",   <8>
+                             "order-reader", "order-service", "orders");
+----
+<1> Each send waits for the partition leader, so a failure the leader
+    reports reaches the send callback.
+<2> Batches are compressed with LZ4 before they are sent.
+<3> A record waits up to 20 milliseconds for others to join its batch,
+    which gives the compression fuller batches to work on.
+<4> The delivery timeout must be at least the linger plus the request
+    timeout, here `20 + 2000`. `createProducer` rejects anything
+    smaller; see <<producer-timing-rule,Delivery timeout rule>>.
+<5> The KIP-848 group protocol. It needs a broker with the new group
+    coordinator enabled and otherwise fails at startup with
+    `UnsupportedVersionException`.
+<6> Static membership. The consumer keeps its partition assignment
+    across a restart instead of leaving the group when it is closed.
+<7> Each `poll` returns at most 100 records.
+<8> `group.instance.id`, used because `dynamic` is `false`. It must be
+    unique among the live members of the group; a restart presenting
+    the same id within the session timeout reclaims its partitions
+    without a rebalance.
+
+A configuration holds no client identity, so the same instance can be
+passed for every producer or consumer the deployment creates.
+
+=== Wiring the configuration in Spring
+
+Both configuration classes have a no-arg constructor and a setter for
+each property, so Spring XML populates them like any other bean:
+
+[source,xml]
+----
+<bean id="kafkaProducerConfiguration"
+      class="org.smallmind.kafka.utility.KafkaProducerConfiguration">
+  <property name="acknowledgment" value="LEADER"/>               <1>
+  <property name="compressionType" value="LZ4"/>
+  <property name="lingerMilliseconds" value="20"/>
+  <property name="requestTimeoutMilliseconds" value="2000"/>
+  <property name="deliveryTimeoutMilliseconds" value="2020"/>    <2>
+</bean>
+
+<bean id="kafkaConsumerConfiguration"
+      class="org.smallmind.kafka.utility.KafkaConsumerConfiguration">
+  <property name="groupProtocol" value="CONSUMER"/>
+  <property name="dynamic" value="false"/>
+  <property name="maxPollRecords" value="100"/>
+</bean>
+----
+<1> Spring converts the constant name into the `KafkaAcknowledgment`,
+    `KafkaCompressionType`, or `KafkaGroupProtocol` value.
+<2> Spring does not apply the delivery timeout rule. A bean that
+    breaks it is created normally and is rejected when it is passed to
+    `createProducer`.
+
+`KafkaConnector` does not hold a configuration. Inject the beans into
+the component that calls `createProducer` or `createConsumer`, beside
+the connector itself. A bean declared with no `<property>` elements
+behaves as if no configuration had been passed.
+
 [[adding-security]]
 === Layering SASL / SSL on top
 
-`KafkaConnector` does not accept extra `Properties`; the factory methods
-commit to a specific profile and deliberately hide the knobs that
-contradict it. When a deployment needs authentication, the cleanest
-escape hatch is to treat the factory methods as a starting point and
-stop using them when the deployment's requirements diverge:
+`KafkaConnector` does not accept extra `Properties`. The configuration
+beans cover the settings listed under
+<<producer-configuration,Producer defaults>> and
+<<consumer-configuration,Consumer defaults>>; security settings,
+retries, idempotence, and serializers are outside them. When a
+deployment needs authentication, the cleanest escape hatch is to treat
+the factory methods as a starting point and stop using them when the
+deployment's requirements diverge:
 
 [source,java]
 ----
@@ -609,7 +748,8 @@ public void drain (Consumer<Long, byte[]> consumer, Duration budget) {
   }
 }
 ----
-<1> `FETCH_MAX_WAIT_MS_CONFIG` on the consumer is `500ms` by default, so
+<1> `fetch.max.wait.ms` on the consumer is `500` by default
+    (`fetchMaxWaitMilliseconds` on `KafkaConsumerConfiguration`), so
     asking for a 500ms poll gives the broker room to wait for a full
     batch before returning, at the cost of 500ms of tail latency on a
     quiet topic. Shorten the poll to respond faster; lengthen it to
@@ -653,9 +793,128 @@ Edge cases:
   `new KafkaConnector(servers).check(30).createProducer("...")` is a
   legal one-liner.
 
+[[factory-methods]]
+=== Factory methods
+
+`KafkaConnector` creates clients through two pairs of methods:
+
+[source,java]
+----
+Producer<Long, byte[]> createProducer (String clientId)
+Producer<Long, byte[]> createProducer (String clientId, KafkaProducerConfiguration producerConfiguration)
+
+Consumer<Long, byte[]> createConsumer (String instanceId, String clientId, String groupId, String... topics)
+Consumer<Long, byte[]> createConsumer (KafkaConsumerConfiguration consumerConfiguration, String instanceId, String clientId, String groupId, String... topics)
+----
+
+* The overloads without a configuration argument construct a new
+  `KafkaProducerConfiguration` or `KafkaConsumerConfiguration` and use
+  it as it stands, so a caller that sets nothing gets the defaults
+  listed below.
+* A `null` configuration is treated as a configuration on which
+  nothing has been set.
+* A configuration holds the settings that are the same for every
+  client a deployment creates. What identifies one client — `clientId`,
+  `instanceId`, `groupId`, the topics — is passed on each call, so one
+  configuration instance serves any number of clients.
+* `instanceId` is used only when the configuration's `dynamic` is
+  `false`. Otherwise it is ignored and may be `null`. Hand a `null`
+  over in a `String` variable rather than as the literal: a literal
+  `null` in first position followed by one or more topics matches both
+  `createConsumer` overloads and does not compile.
+
 === Producer defaults
 
-`createProducer` sets exactly these values:
+`createProducer` takes six values from the `KafkaProducerConfiguration`
+and fixes the rest.
+
+[[producer-configuration]]
+==== Properties set from `KafkaProducerConfiguration`
+
+[cols="2,2,1,3",options="header"]
+|===
+| Property | Kafka key | Default | What it trades
+
+| `acknowledgment`
+| `acks`
+| `NONE` (`0`)
+| How many broker acknowledgments a send waits for, as a
+  `KafkaAcknowledgment`. `NONE` completes a send once the record is
+  written to the socket, so a record the broker never stores is lost
+  without a reported error. `LEADER` (`1`) costs one round trip to the
+  partition leader, and a failure the leader reports reaches the send
+  callback. `ALL` (`all`) also waits on replication, and is refused
+  when fewer replicas are in sync than the topic's
+  `min.insync.replicas`.
+
+| `compressionType`
+| `compression.type`
+| `NONE` (`none`)
+| The codec record batches are compressed with, as a
+  `KafkaCompressionType`: `NONE`, `GZIP` (`gzip`), `SNAPPY`
+  (`snappy`), `LZ4` (`lz4`), or `ZSTD` (`zstd`). Compression spends
+  producer processing time to send smaller requests, and gains little
+  unless `lingerMilliseconds` lets batches fill.
+
+| `lingerMilliseconds`
+| `linger.ms`
+| `0`
+| How long a record is held back so that later records can share its
+  batch. A linger adds up to that much latency to each record in
+  exchange for fewer, fuller requests.
+
+| `batchSizeBytes`
+| `batch.size`
+| `16384` (16 KB)
+| The largest batch built for one partition. A full batch is sent
+  without waiting out the linger, so a larger size matters only when a
+  linger or a backlog lets batches fill.
+
+| `deliveryTimeoutMilliseconds`
+| `delivery.timeout.ms`
+| `500`
+| How long the producer may take to report a record as sent or failed,
+  counted from the moment the record joins a batch. A record still
+  unsent when the time runs out is dropped and reported to the send
+  callback, so a longer timeout delivers late what a shorter one
+  loses.
+
+| `requestTimeoutMilliseconds`
+| `request.timeout.ms`
+| `500`
+| How long the producer waits for a broker to answer a request before
+  it gives the connection up. Under `ALL`, allow for the broker's
+  `replica.lag.time.max.ms`, the longest a lagging follower can hold
+  up an acknowledgment.
+|===
+
+[[producer-timing-rule]]
+==== Delivery timeout rule
+
+`kafka-clients` requires `delivery.timeout.ms` to be at least
+`linger.ms` plus `request.timeout.ms`. The factory applies the same
+rule to the configuration before it constructs the client:
+`createProducer` throws `FormattedIllegalArgumentException` when
+`deliveryTimeoutMilliseconds` is less than `lingerMilliseconds` plus
+`requestTimeoutMilliseconds`. The message carries the three values:
+
+[source,text]
+----
+The delivery timeout(500 ms) must be at least the linger(20 ms) plus the request timeout(500 ms)
+----
+
+The defaults sit exactly on the limit (`500 = 0 + 500`), so the three
+properties move together. Raising `lingerMilliseconds` or
+`requestTimeoutMilliseconds` alone is rejected, as is lowering
+`deliveryTimeoutMilliseconds` alone; set the delivery timeout to at
+least the sum of the other two. The rule is checked when a producer is
+requested, not by the setters, so the properties can be set in any
+order.
+
+==== Fixed producer properties
+
+The remaining values do not come from the configuration. The factory
+sets them itself, apart from the client id handed to each call:
 
 [cols="2,1,3",options="header"]
 |===
@@ -679,47 +938,23 @@ Edge cases:
 | Payload framing is the caller's responsibility; the framework stays
   out of encoding decisions.
 
-| `acks`
-| `0`
-| Fire-and-forget. The producer does not wait for broker
-  acknowledgement.
-
 | `retries`
 | `0`
-| A failed send is dropped. Combined with `acks=0`, there is nothing
-  to retry anyway.
+| A failed send is not retried at any acknowledgment level; the
+  failure goes to the send callback and the returned `Future`.
 
 | `retry.backoff.ms`
 | `100`
-| Relevant only if `retries` is later overridden; set conservatively.
+| Inert while `retries` is `0`.
 
 | `max.in.flight.requests.per.connection`
 | `5`
 | Standard high-throughput value. Safe to raise only if ordering
   concerns allow.
 
-| `delivery.timeout.ms`
-| `500`
-| Half a second from `send` to success-or-giveup. Must be at least
-  `request.timeout.ms + linger.ms`.
-
-| `request.timeout.ms`
-| `500`
-| Must exceed `replica.lag.time.max.ms` on the broker side.
-
-| `linger.ms`
-| `0`
-| Send as soon as a batch is eligible. Trade off against throughput on
-  high-volume topics by raising to 5–20ms.
-
 | `max.request.size`
 | `1048576` (1 MB)
 | Matches broker's `message.max.bytes` recommendation.
-
-| `batch.size`
-| `16384` (16 KB)
-| Standard default. The producer will flush earlier if `linger.ms` or
-  the deadline forces it.
 
 | `max.block.ms`
 | `1000`
@@ -728,16 +963,76 @@ Edge cases:
 
 | `enable.idempotence`
 | `false`
-| Incompatible with `acks=0`; explicitly disabled.
+| Idempotence depends on retries, which the factory does not perform;
+  explicitly disabled.
 |===
 
-A caller that needs durable semantics (`acks=all`, retries, idempotence)
-must build its own `Properties`; see <<adding-security>> for the
-pattern.
+A caller that needs retries or idempotence must build its own
+`Properties`; see <<adding-security,Layering SASL / SSL on top>> for
+the pattern.
 
 === Consumer defaults
 
-`createConsumer` sets exactly these values:
+`createConsumer` takes five values from the
+`KafkaConsumerConfiguration` and fixes the rest.
+
+[[consumer-configuration]]
+==== Properties set from `KafkaConsumerConfiguration`
+
+[cols="2,2,1,3",options="header"]
+|===
+| Property | Kafka key | Default | What it trades
+
+| `groupProtocol`
+| `group.protocol`
+| `CLASSIC` (`classic`)
+| The consumer group protocol, as a `KafkaGroupProtocol`. `CLASSIC`
+  works against every broker. `CONSUMER` (`consumer`, KIP-848) moves
+  rebalancing to the broker and requires a broker with the new group
+  coordinator enabled.
+
+| `dynamic`
+| `group.instance.id`
+| `true`
+| Whether the consumer joins its group as a dynamic member. At `true`
+  no `group.instance.id` is set and `instanceId` is ignored; the
+  member leaves the group as soon as it is closed, so its partitions
+  are reassigned at once. At `false` the consumer is a static member
+  under `instanceId`, which must be unique among the live members of
+  the group. A restarted static member presenting the same id within
+  the session timeout reclaims its partitions without a group
+  rebalance, and its partitions go unread for that long when it does
+  not return.
+
+| `maxPollRecords`
+| `max.poll.records`
+| `500`
+| The most records a single `poll` returns. A smaller limit bounds how
+  much work the caller takes on before it next polls or can notice a
+  request to stop.
+
+| `fetchMinBytes`
+| `fetch.min.bytes`
+| `1`
+| How much data the broker gathers before it answers a fetch. At `1`
+  it answers as soon as any record is available. A larger value means
+  fewer fetches, at the cost of holding records back for up to
+  `fetchMaxWaitMilliseconds` when traffic is light.
+
+| `fetchMaxWaitMilliseconds`
+| `fetch.max.wait.ms`
+| `500`
+| The longest the broker holds a fetch that has not gathered
+  `fetchMinBytes`. With `fetchMinBytes` at `1` it only decides how
+  often an idle consumer asks again; with a larger `fetchMinBytes` it
+  is the most a record can be held back.
+|===
+
+==== Fixed consumer properties
+
+The remaining values do not come from the configuration. The factory
+sets them itself, apart from the client id and group id handed to each
+call:
 
 [cols="2,1,3",options="header"]
 |===
@@ -754,20 +1049,6 @@ pattern.
 | `group.id`
 | caller-supplied
 | Defines the consumer group this instance joins.
-
-| `group.instance.id`
-| caller-supplied (`instanceId`), only when `dynamic` is `false`
-| Static membership. A restarted consumer presenting the same id within
-  the session timeout reclaims its partitions without a group rebalance.
-  Must be unique among the live members of the group. Not set at all
-  when `dynamic` is `true`; the consumer is then an ordinary dynamic
-  member.
-
-| `group.protocol`
-| caller-supplied (`groupProtocol.getCode()`)
-| `classic` for `KafkaGroupProtocol.CLASSIC`, `consumer` for
-  `KafkaGroupProtocol.CONSUMER` (KIP-848). `CONSUMER` requires a broker
-  with the new group coordinator enabled.
 
 | `heartbeat.interval.ms`
 | `3000` — `CLASSIC` only
@@ -794,19 +1075,6 @@ pattern.
 | `300000` (5 min)
 | Maximum gap between `poll` calls before the broker removes the
   consumer from the group.
-
-| `max.poll.records`
-| `500`
-| Records returned in a single `poll`.
-
-| `fetch.min.bytes`
-| `1`
-| Return as soon as any data is available; do not wait for the batch
-  to fill.
-
-| `fetch.max.wait.ms`
-| `500`
-| Broker-side wait when `fetch.min.bytes` is not yet met.
 
 | `fetch.max.bytes`
 | `52428800` (50 MB)
@@ -952,6 +1220,10 @@ Quirks worth knowing:
 * `KafkaServerFactoryBean` is populated once by Spring in
   `afterPropertiesSet` and is read-only thereafter. `getObject`
   returns the same array instance every time.
+* `KafkaProducerConfiguration` and `KafkaConsumerConfiguration` are
+  mutable beans with no synchronization. Populate them during
+  single-threaded assembly and leave them unchanged while clients are
+  being created from them; the connector only reads them.
 * Clients returned from `createProducer` / `createConsumer` carry
   whatever thread-safety `kafka-clients` documents for them: the
   `KafkaProducer` is thread-safe and may be shared across threads;
@@ -975,7 +1247,7 @@ your SLF4J provider separately if that output is wanted.
 
 == Error Model
 
-The exceptions callers will see fall into three groups.
+The exceptions callers will see fall into four groups.
 
 Startup reachability::
     `KafkaConnectionException` is raised by `KafkaConnector.check` when
@@ -986,11 +1258,20 @@ Startup reachability::
     checked exception; methods that call `check` must declare it or
     catch it.
 
+Configuration validation::
+    `createProducer` throws
+    `org.smallmind.nutsnbolts.lang.FormattedIllegalArgumentException`,
+    an unchecked `IllegalArgumentException`, when the
+    `KafkaProducerConfiguration` sets a delivery timeout below the
+    linger plus the request timeout. It is thrown before the client is
+    constructed. See <<producer-timing-rule,Delivery timeout rule>>.
+
 Client construction::
-    Failures in `createProducer` / `createConsumer` come from
-    `kafka-clients` itself, typically `ConfigException` for bad
-    arguments (including an empty bootstrap string). The factory does
-    not wrap these; they propagate unchanged.
+    Every other failure in `createProducer` / `createConsumer` comes
+    from `kafka-clients` itself, typically `ConfigException` for bad
+    arguments (including an empty bootstrap string, and a configuration
+    value outside the range Kafka allows). The factory does not wrap
+    these; they propagate unchanged.
 
 Client operation::
     Once a producer or consumer has been returned, any further
@@ -1014,6 +1295,11 @@ registry, pool, or shutdown hook:
   by the caller. Because the Kafka consumer is not thread-safe, the
   close is conventionally performed on the same thread that runs
   `poll`, often in response to a `wakeup` called from another thread.
+* A `KafkaProducerConfiguration` or `KafkaConsumerConfiguration` stays
+  with the caller. The connector reads it during the `createProducer`
+  or `createConsumer` call and keeps no reference, so one instance can
+  serve any number of calls, and a change to it affects only the
+  clients created afterwards.
 * `AdminClient` instances opened by `invokeAdminClient` are closed
   automatically by that method's try-with-resources.
 
@@ -1041,8 +1327,9 @@ The settings recommended there fall into a few groups.
 
 | `default.replication.factor`
 | `3` (with `acks=all`) or `1` (with `acks=0`)
-| Must be consistent with the producer's `acks`. The module's
-  factory uses `acks=0`; a stronger profile raises this number.
+| Must be consistent with the producer's `acks`. The factory's
+  default is `acks=0`; a producer configured with
+  `KafkaAcknowledgment.ALL` needs the replicated value.
 
 | `min.insync.replicas`
 | `2` (with `acks=all`) or `1` (with `acks=0`)
@@ -1102,7 +1389,10 @@ The settings recommended there fall into a few groups.
 | `compression.type`
 | `lz4`
 | Fastest compression that still reduces payload size meaningfully.
-  Alternatives: `none`, `gzip`, `snappy`, `zstd`.
+  Alternatives: `none`, `gzip`, `snappy`, `zstd`. The broker
+  recompresses batches that arrive in another codec, so a producer
+  that compresses against this setting should use
+  `KafkaCompressionType.LZ4`.
 
 | `message.max.bytes`
 | `1048588`
@@ -1220,19 +1510,59 @@ clusters.
 
 | Producer `acks`
 | `0`
-| `KafkaConnector.createProducer`.
+| `KafkaProducerConfiguration.acknowledgment`
+  (`KafkaAcknowledgment.NONE`).
+
+| Producer `compression.type`
+| `none`
+| `KafkaProducerConfiguration.compressionType`
+  (`KafkaCompressionType.NONE`).
+
+| Producer `linger.ms`
+| `0`
+| `KafkaProducerConfiguration.lingerMilliseconds`.
+
+| Producer `batch.size`
+| `16384`
+| `KafkaProducerConfiguration.batchSizeBytes`.
+
+| Producer `delivery.timeout.ms`
+| `500`
+| `KafkaProducerConfiguration.deliveryTimeoutMilliseconds`.
+
+| Producer `request.timeout.ms`
+| `500`
+| `KafkaProducerConfiguration.requestTimeoutMilliseconds`.
 
 | Producer `retries`
 | `0`
 | `KafkaConnector.createProducer`.
 
-| Producer `delivery.timeout.ms`
-| `500`
-| `KafkaConnector.createProducer`.
-
 | Producer `enable.idempotence`
 | `false`
 | `KafkaConnector.createProducer`.
+
+| Consumer `group.protocol`
+| `classic`
+| `KafkaConsumerConfiguration.groupProtocol`
+  (`KafkaGroupProtocol.CLASSIC`).
+
+| Consumer group membership
+| dynamic
+| `KafkaConsumerConfiguration.dynamic` (`true`); no
+  `group.instance.id` is set.
+
+| Consumer `max.poll.records`
+| `500`
+| `KafkaConsumerConfiguration.maxPollRecords`.
+
+| Consumer `fetch.min.bytes`
+| `1`
+| `KafkaConsumerConfiguration.fetchMinBytes`.
+
+| Consumer `fetch.max.wait.ms`
+| `500`
+| `KafkaConsumerConfiguration.fetchMaxWaitMilliseconds`.
 
 | Consumer `enable.auto.commit`
 | `false`
@@ -1242,10 +1572,6 @@ clusters.
 | `latest`
 | `KafkaConnector.createConsumer`.
 
-| Consumer `group.protocol`
-| caller-supplied (`KafkaGroupProtocol`)
-| `KafkaConnector.createConsumer`; `CLASSIC` or `CONSUMER` (KIP-848).
-
 | Consumer `heartbeat.interval.ms`
 | `3000` (`CLASSIC` only)
 | `KafkaConnector.createConsumer`; unset under `CONSUMER`.
@@ -1253,10 +1579,6 @@ clusters.
 | Consumer `session.timeout.ms`
 | `45000` (`CLASSIC` only)
 | `KafkaConnector.createConsumer`; unset under `CONSUMER`.
-
-| Consumer `max.poll.records`
-| `500`
-| `KafkaConnector.createConsumer`.
 
 | Admin `request.timeout.ms`
 | `3000`
@@ -1282,10 +1604,42 @@ clusters.
     zero values). Log `connector.getBoostrapServers()` to confirm.
 
 Producer `send` succeeds but no data appears on the topic::
-    Expected when `acks=0`. A broker that rejected the record or was
-    unreachable at the moment of the send simply dropped it. If this
-    is not acceptable, the factory's profile is the wrong fit; build
-    a `Properties` with `acks=all` and one or more retries instead.
+    Expected with the default `KafkaAcknowledgment.NONE` (`acks=0`). A
+    broker that rejected the record or was unreachable at the moment
+    of the send simply dropped it. If this is not acceptable, set
+    `acknowledgment` to `LEADER` or `ALL` on the
+    `KafkaProducerConfiguration` so that a broker-side failure reaches
+    the send callback. The factory does not retry a failed send at any
+    acknowledgment level; if retries are required, build a
+    `Properties` with one or more retries instead.
+
+`FormattedIllegalArgumentException` from `createProducer`::
+    The `KafkaProducerConfiguration` has a `deliveryTimeoutMilliseconds`
+    below `lingerMilliseconds` plus `requestTimeoutMilliseconds`. The
+    message carries the three values. The defaults sit exactly on the
+    limit, so raising the linger or the request timeout means raising
+    the delivery timeout with it. See
+    <<producer-timing-rule,Delivery timeout rule>>.
+
+`ConfigException: Invalid value ...` at client construction::
+    A value set on a configuration bean is outside the range
+    `kafka-clients` allows, for example a `maxPollRecords` of `0` or a
+    negative `batchSizeBytes`. The factory checks only the delivery
+    timeout rule and hands every other value to `kafka-clients`, whose
+    message names the Kafka key (`max.poll.records`, `batch.size`)
+    rather than the bean property. The tables in
+    <<producer-configuration,Producer defaults>> and
+    <<consumer-configuration,Consumer defaults>> map one to the other.
+
+`NoClassDefFoundError` naming a Snappy, LZ4, or Zstandard class::
+    `compressionType` selects a codec whose library is not on the
+    classpath. `SNAPPY`, `LZ4`, and `ZSTD` use `snappy-java`,
+    `lz4-java`, and `zstd-jni`, which `kafka-clients` declares as
+    runtime dependencies. The error surfaces where the codec is first
+    needed, which for `SNAPPY` and `ZSTD` is inside `createProducer`,
+    wrapped in `KafkaException: Failed to construct kafka producer`.
+    Restore whichever library the build excludes, or choose `GZIP`,
+    which needs no extra library.
 
 Consumer starts reading from the end of the topic::
     Expected when `auto.offset.reset=latest` and the group has no
@@ -1297,21 +1651,24 @@ Consumer starts reading from the end of the topic::
 `CommitFailedException` on `commitSync`::
     The consumer missed a re-balance deadline, usually because
     `poll` was called more than `max.poll.interval.ms` (five minutes)
-    after the previous poll. Reduce per-batch work, raise the
-    interval, or reduce `max.poll.records`.
+    after the previous poll. Reduce per-batch work, or lower
+    `maxPollRecords` on the `KafkaConsumerConfiguration` so that each
+    poll returns less. The interval itself is fixed by the factory.
 
 `UnsupportedVersionException` on consumer start::
-    The consumer was created with `KafkaGroupProtocol.CONSUMER` but the
-    broker does not have the KIP-848 group coordinator enabled. Either
-    pass `KafkaGroupProtocol.CLASSIC` to `createConsumer`, or upgrade
-    the broker (Kafka 4.0 and later enable it by default; 3.7–3.9 need
+    The consumer was created with `groupProtocol` set to
+    `KafkaGroupProtocol.CONSUMER` but the broker does not have the
+    KIP-848 group coordinator enabled. Either leave `groupProtocol` at
+    its default of `KafkaGroupProtocol.CLASSIC`, or upgrade the broker
+    (Kafka 4.0 and later enable it by default; 3.7–3.9 need
     `group.coordinator.rebalance.protocols=classic,consumer`).
 
 `FencedInstanceIdException` from `poll` or `commitSync`::
     Two live consumers in the same group presented the same
     `instanceId`. The broker fences the older one. Make `instanceId`
     unique per running member — typically the node name plus a worker
-    index — or pass `dynamic=true` to drop static membership altogether.
+    index — or leave `dynamic` at its default of `true` to drop static
+    membership altogether.
 
 `NumberFormatException` from `KafkaServerFactoryBean`::
     The pattern's text after the first `:` is not parseable as an
@@ -1326,11 +1683,12 @@ Consumer starts reading from the end of the topic::
 
 == Limitations and Known Issues
 
-No alternate reliability profile::
-    The factory commits to `acks=0`, `retries=0`, and
-    `enable.idempotence=false`. A caller that needs durable or
-    transactional producers must build its own `Properties`. The
-    bootstrap string remains reusable through
+No retries, idempotence, or transactions::
+    `KafkaProducerConfiguration` selects the acknowledgment level, but
+    the factory always sets `retries=0` and
+    `enable.idempotence=false`. A caller that needs retried,
+    idempotent, or transactional producers must build its own
+    `Properties`. The bootstrap string remains reusable through
     `KafkaConnector.getBoostrapServers()`.
 
 No alternate serializer profile::
@@ -1386,20 +1744,24 @@ Before shipping an integration:
 4. For consumers, commit explicitly after side effects are durable;
    never rely on `enable.auto.commit` (it is off by default in this
    factory anyway).
-5. Pick the `KafkaGroupProtocol` that matches the broker: `CLASSIC`
-   unless the cluster has the KIP-848 group coordinator enabled. Decide
-   membership per consumer: `dynamic=true` where node identity changes
-   on every restart; `dynamic=false` with a distinct, restart-stable
-   `instanceId` per live member only where partition reclaim across
-   restarts is worth the delayed reassignment.
-6. Ensure the broker cluster's `server.properties` is consistent with
+5. Pick the `groupProtocol` that matches the broker: leave the default
+   `CLASSIC` unless the cluster has the KIP-848 group coordinator
+   enabled. Decide membership per consumer: leave `dynamic` at `true`
+   where node identity changes on every restart; set it to `false`,
+   with a distinct, restart-stable `instanceId` per live member, only
+   where partition reclaim across restarts is worth the delayed
+   reassignment.
+6. If a `KafkaProducerConfiguration` raises `lingerMilliseconds` or
+   `requestTimeoutMilliseconds`, raise `deliveryTimeoutMilliseconds`
+   with them so that it stays at or above their sum.
+7. Ensure the broker cluster's `server.properties` is consistent with
    the values documented in `KafkaConfiguration`, or document any
    intentional divergence where your service's maintainers will find
    it.
-7. If the deployment spans availability zones, set `client.rack` on
+8. If the deployment spans availability zones, set `client.rack` on
    the consumer and rack-aware selector on the brokers — the factory
    does not set `client.rack`.
-8. If the deployment uses authentication, build `Properties` directly
+9. If the deployment uses authentication, build `Properties` directly
    using `connector.getBoostrapServers()` as the starting point, and
    stop using the factory methods for that client.
 
@@ -1407,12 +1769,15 @@ Before shipping an integration:
 
 `smallmind-kafka` turns the rote parts of using `kafka-clients` — the
 bootstrap string, the reachability probe, the properties incantation,
-the address spread — into a four-class facade that stays out of the
+the address spread — into a small facade that stays out of the
 caller's way. Build a `KafkaConnector` from a `KafkaServer[]`, call
 `check` to gate startup, and pull a producer or consumer off the
-connector when the service needs one. The `Properties` choices are
-opinionated toward high-volume, loss-tolerant telemetry; a caller
-whose workload is durable, transactional, or authenticated uses
+connector when the service needs one. A caller that sets nothing gets
+clients tuned for high-volume, loss-tolerant telemetry;
+`KafkaProducerConfiguration` and `KafkaConsumerConfiguration` move the
+acknowledgment level, compression, batching, timeouts, group
+membership, and fetch behavior off those defaults. A caller whose
+workload needs retries, transactions, or authentication uses
 `getBoostrapServers` as a starting point and builds its own client.
 Broker-side tuning assumptions are pinned in `KafkaConfiguration` so
 the two sides of the conversation stay in sync.

@@ -43,8 +43,98 @@ import org.smallmind.quorum.bucket.BucketDecision.DecisionOutcome;
  */
 public abstract class BucketPolicy {
 
+  /**
+   * The behavior of a policy resolved for a key or prefix.
+   */
+  public enum Kind {
+
+    /**
+     * Uses a balance to evaluate and charge admissions.
+     */
+    METERED,
+    /**
+     * Leaves this key or prefix unrestricted.
+     */
+    UNLIMITED,
+    /**
+     * Rejects this key or prefix during tree resolution.
+     */
+    REJECTED
+  }
+
   protected BucketPolicy () {
 
+  }
+
+  /**
+   * An immutable metered balance. The tree owns synchronization and commits
+   * a debit only after every applicable balance approves it.
+   */
+  public interface Balance {
+
+    /**
+     * Evaluates a debit without changing the current balance or performing
+     * side effects. A zero cost is always admissible and leaves it unchanged.
+     * Approval uses exactly the supplied quantity. For a boolean admission,
+     * {@link DecisionOutcome#RATE_LIMITED} may represent any denial.
+     *
+     * @param now      the current value of the tree's monotonic nanosecond clock
+     * @param quantity the non-negative token cost
+     * @param detailed whether to include the pre-debit balance and retry delay
+     * @return the outcome and the resulting balance on approval
+     */
+    Debit evaluate (long now, long quantity, boolean detailed);
+
+    /**
+     * Evaluates a debit and includes its details in the admission attempt when requested.
+     *
+     * @param now      the current value of the tree's monotonic nanosecond clock
+     * @param quantity the non-negative token cost
+     * @param attempt  the detailed result to report to, or {@code null} for a boolean admission
+     * @return the balance after an allowed debit, or {@code null} on denial
+     */
+    default Balance debit (long now, long quantity, Attempt attempt) {
+
+      Debit debit = evaluate(now, quantity, attempt != null);
+
+      if (attempt != null) {
+        attempt.report(debit);
+      }
+
+      return debit.balance();
+    }
+
+    /**
+     * Returns whether recreating a full balance at this time preserves the
+     * policy's admission behavior.
+     *
+     * @param now the current value of the tree's monotonic nanosecond clock
+     * @return whether this balance is safe to discard
+     */
+    boolean canRetire (long now);
+  }
+
+  /**
+   * An optional thread-safe direct admission for a node with no shared balances.
+   */
+  public interface Admission {
+
+    /**
+     * Evaluates and, on success, charges a debit atomically.
+     *
+     * @param quantity the non-negative token cost
+     * @param detailed whether the caller needs the balance and retry delay
+     * @return the decision, or {@code null} if the node has been retired and the tree must retry
+     */
+    BucketDecision consume (long quantity, boolean detailed);
+
+    /**
+     * Atomically retires the admission if recreating its full balance would
+     * preserve the policy's behavior. After retirement, consume returns {@code null}.
+     *
+     * @return whether this call retired the admission
+     */
+    boolean retire ();
   }
 
   /**
@@ -81,7 +171,7 @@ public abstract class BucketPolicy {
    * Optionally creates a thread-safe direct admission for a metered node
    * whose requests charge only this policy.
    *
-   * @param root whether this is the root node, which is never retired
+   * @param root  whether this is the root node, which is never retired
    * @param clock the tree's monotonic nanosecond clock
    * @return the admission, or {@code null} to use the standard balance path
    */
@@ -109,77 +199,16 @@ public abstract class BucketPolicy {
   }
 
   /**
-   * The behavior of a policy resolved for a key or prefix.
-   */
-  public enum Kind {
-
-    /** Uses a balance to evaluate and charge admissions. */
-    METERED,
-    /** Leaves this key or prefix unrestricted. */
-    UNLIMITED,
-    /** Rejects this key or prefix during tree resolution. */
-    REJECTED
-  }
-
-  /**
-   * An immutable metered balance. The tree owns synchronization and commits
-   * a debit only after every applicable balance approves it.
-   */
-  public interface Balance {
-
-    /**
-     * Evaluates a debit without changing the current balance or performing
-     * side effects. A zero cost is always admissible and leaves it unchanged.
-     * Approval uses exactly the supplied quantity. For a boolean admission,
-     * {@link DecisionOutcome#RATE_LIMITED} may represent any denial.
-     *
-     * @param now the current value of the tree's monotonic nanosecond clock
-     * @param quantity the non-negative token cost
-     * @param detailed whether to include the pre-debit balance and retry delay
-     * @return the outcome and the resulting balance on approval
-     */
-    Debit evaluate (long now, long quantity, boolean detailed);
-
-    /**
-     * Evaluates a debit and includes its details in the admission attempt when requested.
-     *
-     * @param now the current value of the tree's monotonic nanosecond clock
-     * @param quantity the non-negative token cost
-     * @param attempt the detailed result to report to, or {@code null} for a boolean admission
-     * @return the balance after an allowed debit, or {@code null} on denial
-     */
-    default Balance debit (long now, long quantity, Attempt attempt) {
-
-      Debit debit = evaluate(now, quantity, attempt != null);
-
-      if (attempt != null) {
-        attempt.report(debit);
-      }
-
-      return debit.balance();
-    }
-
-    /**
-     * Returns whether recreating a full balance at this time preserves the
-     * policy's admission behavior.
-     *
-     * @param now the current value of the tree's monotonic nanosecond clock
-     * @return whether this balance is safe to discard
-     */
-    boolean canRetire (long now);
-  }
-
-  /**
    * The result of evaluating a debit against one balance.
    *
-   * @param balance the resulting balance on approval, or {@code null} on denial
-   * @param outcome {@link DecisionOutcome#ALLOWED}, {@link DecisionOutcome#RATE_LIMITED},
-   *                or {@link DecisionOutcome#COST_EXCEEDS_CAPACITY}
+   * @param balance         the resulting balance on approval, or {@code null} on denial
+   * @param outcome         {@link DecisionOutcome#ALLOWED}, {@link DecisionOutcome#RATE_LIMITED},
+   *                        or {@link DecisionOutcome#COST_EXCEEDS_CAPACITY}
    * @param availableTokens the whole tokens before debit, or {@code -1} when details were omitted
    * @param retryAfterNanos the refill delay on denial, zero on approval, or {@code -1}
    *                        when there is no finite delay or details were omitted
    */
-  public record Debit (Balance balance, DecisionOutcome outcome, long availableTokens, long retryAfterNanos) {
+  public record Debit(Balance balance, DecisionOutcome outcome, long availableTokens, long retryAfterNanos) {
 
     public Debit {
 
@@ -188,29 +217,6 @@ public abstract class BucketPolicy {
         throw new IllegalArgumentException("Only an allowed debit has a resulting balance");
       }
     }
-  }
-
-  /**
-   * An optional thread-safe direct admission for a node with no shared balances.
-   */
-  public interface Admission {
-
-    /**
-     * Evaluates and, on success, charges a debit atomically.
-     *
-     * @param quantity the non-negative token cost
-     * @param detailed whether the caller needs the balance and retry delay
-     * @return the decision, or {@code null} if the node has been retired and the tree must retry
-     */
-    BucketDecision consume (long quantity, boolean detailed);
-
-    /**
-     * Atomically retires the admission if recreating its full balance would
-     * preserve the policy's behavior. After retirement, consume returns {@code null}.
-     *
-     * @return whether this call retired the admission
-     */
-    boolean retire ();
   }
 
   /**

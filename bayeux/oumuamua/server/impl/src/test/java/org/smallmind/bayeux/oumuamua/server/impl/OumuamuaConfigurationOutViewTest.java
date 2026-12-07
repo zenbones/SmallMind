@@ -32,7 +32,6 @@
  */
 package org.smallmind.bayeux.oumuamua.server.impl;
 
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.mockito.Mockito;
 import org.smallmind.bayeux.oumuamua.server.api.Protocol;

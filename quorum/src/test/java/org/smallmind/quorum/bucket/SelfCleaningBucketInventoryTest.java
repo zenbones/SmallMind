@@ -31,6 +31,7 @@
  * version 3.
  */
 package org.smallmind.quorum.bucket;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -61,12 +62,12 @@ public class SelfCleaningBucketInventoryTest {
     InherentBucketKey<String> parent = InherentBucketKey.of("tenant");
     BucketConfiguration<String, String> configuration = new BucketConfiguration<String, String>(2,
       input -> InherentBucketKey.of("tenant", input), (_, _) -> 1, _ -> UnlimitedBucketPolicy.instance())
-      .setInventoryFactory(bucket -> {
-        SelfCleaningBucketInventory<String> inventory = new SelfCleaningBucketInventory<>(bucket, IDLE_LIFETIME, PULSE_INTERVAL, clock::get);
-        created.set(inventory);
+                                                          .setInventoryFactory(bucket -> {
+                                                            SelfCleaningBucketInventory<String> inventory = new SelfCleaningBucketInventory<>(bucket, IDLE_LIFETIME, PULSE_INTERVAL, clock::get);
+                                                            created.set(inventory);
 
-        return inventory;
-      });
+                                                            return inventory;
+                                                          });
 
     try (TokenBucket<String, String> bucket = new TokenBucket<>(configuration)) {
       Assert.assertTrue(bucket.allowed("client"));
@@ -127,28 +128,29 @@ public class SelfCleaningBucketInventoryTest {
     InherentBucketKey<String> key = InherentBucketKey.of("tenant", "client");
     BucketConfiguration<String, String> configuration = new BucketConfiguration<String, String>(2,
       _ -> key, (_, _) -> 1, _ -> UnlimitedBucketPolicy.instance())
-      .setInventoryFactory(_ -> new BucketInventory<String>() {
-        @Override
-        public void created (Node<String> node) {
+                                                          .setInventoryFactory(_ -> new BucketInventory<String>() {
 
-          tracked.add(node);
-          if ((tracked.size() == 2) && fail.getAndSet(false)) {
-            throw new IllegalStateException("Inventory creation failed");
-          }
-        }
+                                                            @Override
+                                                            public void created (Node<String> node) {
 
-        @Override
-        public void updated (Node<String> node) {
+                                                              tracked.add(node);
+                                                              if ((tracked.size() == 2) && fail.getAndSet(false)) {
+                                                                throw new IllegalStateException("Inventory creation failed");
+                                                              }
+                                                            }
 
-          Assert.assertTrue(tracked.contains(node));
-        }
+                                                            @Override
+                                                            public void updated (Node<String> node) {
 
-        @Override
-        public void removed (Node<String> node) {
+                                                              Assert.assertTrue(tracked.contains(node));
+                                                            }
 
-          tracked.remove(node);
-        }
-      });
+                                                            @Override
+                                                            public void removed (Node<String> node) {
+
+                                                              tracked.remove(node);
+                                                            }
+                                                          });
 
     try (TokenBucket<String, String> bucket = new TokenBucket<>(configuration)) {
       Assert.expectThrows(IllegalStateException.class, () -> bucket.allowed("client"));

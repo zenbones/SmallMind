@@ -54,7 +54,7 @@ public class CustomBucketPolicyTest {
     BucketPolicy shared = new FixedPolicy(3);
     TokenBucket<String, Request> bucket = new TokenBucket<>(
       new BucketConfiguration<String, Request>(2, Request::key, (_, request) -> request.quantity(),
-      _ -> direct).setSharedFactory(key -> key.segments().isEmpty() ? shared : null));
+        _ -> direct).setSharedFactory(key -> key.segments().isEmpty() ? shared : null));
 
     Assert.assertFalse(bucket.allowed(new Request(first, 3)));
     Assert.assertEquals(bucket.tryConsume(new Request(first, 3)), new BucketDecision(DecisionOutcome.COST_EXCEEDS_CAPACITY, 2, -1));
@@ -65,7 +65,7 @@ public class CustomBucketPolicyTest {
     Assert.assertFalse(bucket.removeIfFull(first));
   }
 
-  private record Request (InherentBucketKey<String> key, long quantity) {
+  private record Request(InherentBucketKey<String> key, long quantity) {
 
   }
 
@@ -85,13 +85,13 @@ public class CustomBucketPolicyTest {
     }
   }
 
-  private record FixedBalance (long capacity, long available) implements BucketPolicy.Balance {
+  private record FixedBalance(long capacity, long available) implements BucketPolicy.Balance {
 
     @Override
     public Debit evaluate (long now, long quantity, boolean detailed) {
 
       DecisionOutcome outcome = (quantity > capacity) ? DecisionOutcome.COST_EXCEEDS_CAPACITY
-                                                      : ((quantity > available) ? DecisionOutcome.RATE_LIMITED : DecisionOutcome.ALLOWED);
+                                  : ((quantity > available) ? DecisionOutcome.RATE_LIMITED : DecisionOutcome.ALLOWED);
 
       if (outcome != DecisionOutcome.ALLOWED) {
         return new Debit(null, outcome, available, -1);
