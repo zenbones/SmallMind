@@ -66,6 +66,7 @@ public class SingularityIndex implements Serializable {
   private final HashMap<String, String> inverseEntryMap = new HashMap<>();
   private final HashMap<String, ArrayList<String>> additionalInverseEntryMap = new HashMap<>();
   private final HashSet<String> fileNameSet = new HashSet<>();
+  private final HashSet<String> multiReleaseJarNameSet = new HashSet<>();
   private final HashMap<String, ModuleEntry> moduleEntryMap = new HashMap<>();
 
   /**
@@ -129,6 +130,26 @@ public class SingularityIndex implements Serializable {
         jarNameList.add(jarName);
       }
     }
+  }
+
+  /**
+   * Records that a bundled library jar is a multi-release jar (its manifest carries {@code Multi-Release: true}), so
+   * that the class loader serves its {@code META-INF/versions/<n>/} entries in place of the base entries on a JDK that
+   * supports them. Only class path jars need this; a module records the flag in its {@link ModuleEntry}.
+   *
+   * @param jarName the filename of the library jar under {@code META-INF/singularity/lib/}
+   */
+  public void addMultiReleaseJarName (String jarName) {
+
+    multiReleaseJarNameSet.add(jarName);
+  }
+
+  /**
+   * @return the filenames of the class path library jars that are multi-release jars
+   */
+  public Iterable<String> getMultiReleaseJarNameIterable () {
+
+    return multiReleaseJarNameSet;
   }
 
   /**

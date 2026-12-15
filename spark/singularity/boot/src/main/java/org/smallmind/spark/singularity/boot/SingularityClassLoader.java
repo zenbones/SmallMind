@@ -86,8 +86,11 @@ public class SingularityClassLoader extends ClassLoader {
   private static final String[] INOPERABLE_NAMESPACES = new String[] {"jakarta.xml.", "org.xml.", "org.w3c."};
   private static final String[] OPERABLE_NAMESPACES = new String[] {"jakarta.xml.bind."};
   private static final String OUTER_JAR_SOURCE = "";
+  private static final String VERSIONS_PREFIX = "META-INF/versions/";
+  private static final int RUNTIME_FEATURE_VERSION = Runtime.version().feature();
   private final ConcurrentHashMap<String, URL> resourceURLMap = new ConcurrentHashMap<>();
   private final Map<String, String> sourceMap;
+  private final Map<String, String> classPathVersionMap;
   private final Map<String, List<String>> additionalSourceMap;
   private final String parentJarUrlPart;
   private final Map<String, SingularityModule> moduleMap;
@@ -130,6 +133,7 @@ public class SingularityClassLoader extends ClassLoader {
     super(parent);
 
     HashMap<String, String> underConstructionSourceMap = new HashMap<>();
+    HashMap<String, String> underConstructionClassPathVersionMap = new HashMap<>();
     HashMap<String, List<String>> underConstructionAdditionalSourceMap = new HashMap<>();
     HashMap<String, SingularityModule> underConstructionModuleMap = new HashMap<>();
     HashMap<String, SingularityModule> underConstructionPackageModuleMap = new HashMap<>();
@@ -162,6 +166,9 @@ public class SingularityClassLoader extends ClassLoader {
     for (SingularityIndex.SourceEntry sourceEntry : singularityIndex.getNestedJarSourceIterable()) {
       addClassPathSource(underConstructionSourceMap, underConstructionAdditionalSourceMap, sourceEntry.entryName(), sourceEntry.jarName());
     }
+
+    resolveClassPathVersions(singularityIndex, underConstructionSourceMap, underConstructionClassPathVersionMap);
+
     for (SingularityIndex.ModuleEntry moduleEntry : singularityIndex.getModuleEntryIterable()) {
 
       SingularityModule singularityModule;
@@ -206,6 +213,7 @@ public class SingularityClassLoader extends ClassLoader {
     }
 
     sourceMap = Collections.unmodifiableMap(underConstructionSourceMap);
+    classPathVersionMap = Collections.unmodifiableMap(underConstructionClassPathVersionMap);
     additionalSourceMap = Collections.unmodifiableMap(underConstructionAdditionalSourceMap);
     moduleMap = Collections.unmodifiableMap(underConstructionModuleMap);
     packageModuleMap = Collections.unmodifiableMap(underConstructionPackageModuleMap);
@@ -237,6 +245,81 @@ public class SingularityClassLoader extends ClassLoader {
   }
 
   /**
+   * For each class path jar that is multi-release, maps every logical entry name to the highest
+   * {@code META-INF/versions/<n>/} variant with {@code 9 <= n <=} the running JDK's feature release, and makes the
+   * logical name resolvable from that jar even if it has no base entry. A variant is used only when the jar is also
+   * the first source of the logical name, so another jar's earlier definition still wins. Names under
+   * {@code META-INF/} are never versioned.
+   *
+   * @param singularityIndex           the index describing the bundle
+   * @param underConstructionSourceMap first source of every class path name; logical names of versioned entries are added
+   * @param versionMap                 receives each versioned logical name and the entry name that serves it
+   */
+  private static void resolveClassPathVersions (SingularityIndex singularityIndex, HashMap<String, String> underConstructionSourceMap, HashMap<String, String> versionMap) {
+
+    HashSet<String> multiReleaseJarNameSet = new HashSet<>();
+    HashMap<String, Integer> resolvedVersionMap = new HashMap<>();
+    HashMap<String, String> logicalSourceMap = new HashMap<>();
+
+    for (String jarName : singularityIndex.getMultiReleaseJarNameIterable()) {
+      multiReleaseJarNameSet.add(jarName);
+    }
+
+    if (multiReleaseJarNameSet.isEmpty()) {
+
+      return;
+    }
+
+    for (Map.Entry<String, String> sourceEntry : underConstructionSourceMap.entrySet()) {
+      if (sourceEntry.getKey().startsWith(VERSIONS_PREFIX) && multiReleaseJarNameSet.contains(sourceEntry.getValue())) {
+
+        String entryName = sourceEntry.getKey();
+        int versionEndPos = entryName.indexOf('/', VERSIONS_PREFIX.length());
+
+        if (versionEndPos > VERSIONS_PREFIX.length()) {
+
+          String logicalEntryName = entryName.substring(versionEndPos + 1);
+          Integer resolvedVersion;
+          int version;
+
+          try {
+            version = Integer.parseInt(entryName.substring(VERSIONS_PREFIX.length(), versionEndPos));
+          } catch (NumberFormatException numberFormatException) {
+            continue;
+          }
+
+          if ((version >= 9) && (version <= RUNTIME_FEATURE_VERSION) && (!logicalEntryName.startsWith("META-INF/")) && (((resolvedVersion = resolvedVersionMap.get(logicalEntryName)) == null) || (version > resolvedVersion))) {
+
+            String baseSource = underConstructionSourceMap.get(logicalEntryName);
+
+            if ((baseSource == null) || baseSource.equals(sourceEntry.getValue())) {
+              resolvedVersionMap.put(logicalEntryName, version);
+              versionMap.put(logicalEntryName, entryName);
+              logicalSourceMap.put(logicalEntryName, sourceEntry.getValue());
+            }
+          }
+        }
+      }
+    }
+
+    for (Map.Entry<String, String> logicalSourceEntry : logicalSourceMap.entrySet()) {
+      underConstructionSourceMap.putIfAbsent(logicalSourceEntry.getKey(), logicalSourceEntry.getValue());
+    }
+  }
+
+  /**
+   * @param entryName resource-style entry name without a leading slash
+   * @return the name of the entry that serves it from its first class path source, which is the highest
+   * {@code META-INF/versions/} variant for a multi-release jar and the name itself otherwise
+   */
+  private String resolveClassPathEntryName (String entryName) {
+
+    String versionedEntryName;
+
+    return (classPathVersionMap.isEmpty() || ((versionedEntryName = classPathVersionMap.get(entryName)) == null)) ? entryName : versionedEntryName;
+  }
+
+  /**
    * @param entryName resource-style entry name without a leading slash
    * @param source    {@link #OUTER_JAR_SOURCE} or the filename of a bundled library jar
    * @return the URL of the entry in that source
@@ -263,7 +346,7 @@ public class SingularityClassLoader extends ClassLoader {
         return null;
       }
 
-      resourceURLMap.putIfAbsent(entryName, url = createClassPathURL(entryName, source));
+      resourceURLMap.putIfAbsent(entryName, url = createClassPathURL(resolveClassPathEntryName(entryName), source));
     }
 
     return url;
@@ -439,7 +522,7 @@ public class SingularityClassLoader extends ClassLoader {
 
           String classURLExternalForm;
 
-          classURL = createClassPathURL(classEntryName, classSource);
+          classURL = createClassPathURL(resolveClassPathEntryName(classEntryName), classSource);
           classURLExternalForm = classURL.toExternalForm();
 
           switch (classURL.getProtocol()) {

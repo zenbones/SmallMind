@@ -573,6 +573,10 @@ Index::
     For library entries, it also records which library jars inside
     `lib/` supply it, in class path order. In a modular bundle it also
     records which dependencies form the module path.
+    A library jar whose manifest declares `Multi-Release: true` is flagged,
+    and the loader serves its `META-INF/versions/<n>/` variants (highest `n`
+    the running JDK supports) in place of the base entries, whether the jar is
+    on the class path or the module path.
 
 Custom URL protocol::
     The `singularity:` protocol has the form

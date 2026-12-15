@@ -175,7 +175,7 @@ public class GenerateSingularityMojo extends AbstractMojo {
 
         boolean excluded = false;
 
-        if ((exclusions != null) && (exclusions.length > 0)) {
+        if (exclusions != null) {
           for (Exclusion exclusion : exclusions) {
             if (exclusion.matchesArtifact(artifact)) {
               excluded = true;
@@ -290,6 +290,10 @@ public class GenerateSingularityMojo extends AbstractMojo {
       Enumeration<JarEntry> jarEntryEnum = jarFile.entries();
       // one shared instance per jar lets serialization write back-references instead of a copy per entry
       String jarName = artifact.getFile().getName();
+
+      if ((jarFile.getManifest() != null) && Boolean.parseBoolean(jarFile.getManifest().getMainAttributes().getValue(Attributes.Name.MULTI_RELEASE))) {
+        singularityIndex.addMultiReleaseJarName(jarName);
+      }
 
       while (jarEntryEnum.hasMoreElements()) {
         singularityIndex.addInverseJarEntry(jarEntryEnum.nextElement().getName(), jarName);
