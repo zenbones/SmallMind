@@ -61,6 +61,11 @@ public abstract class BucketKey<S, B extends BucketKey<S, B>> {
    */
   public abstract B ancestor (int length);
 
+  public S last () {
+
+    return segments.getLast();
+  }
+
   /**
    * Returns the immutable ordered segments of this path.
    */
