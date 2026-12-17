@@ -34,16 +34,21 @@ package org.smallmind.phalanx.wire.transport.kafka;
 
 import java.lang.reflect.Proxy;
 import java.util.Collections;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.apache.kafka.clients.consumer.Consumer;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
+import org.apache.kafka.clients.consumer.MockConsumer;
 import org.apache.kafka.common.TopicPartition;
 import org.smallmind.kafka.utility.KafkaConnector;
 import org.smallmind.kafka.utility.KafkaConsumerConfiguration;
 import org.smallmind.kafka.utility.KafkaGroupProtocol;
 import org.smallmind.kafka.utility.KafkaServer;
+import org.smallmind.nutsnbolts.scope.PerApplicationScope;
 import org.testng.Assert;
 import org.testng.annotations.Test;
 
@@ -99,6 +104,53 @@ public class KafkaMessageIngesterTest {
     consumerConfiguration.setDynamic(true);
 
     return consumerConfiguration;
+  }
+
+  @Test
+  public void testRecordCallbackRunsInsideTheSuppliedScope ()
+    throws Exception {
+
+    PerApplicationScope scope = new PerApplicationScope();
+
+    Assert.assertSame(scopeDuringDelivery(scope), scope);
+  }
+
+  @Test
+  public void testRecordCallbackIsUnboundWithoutASuppliedScope ()
+    throws Exception {
+
+    Assert.assertNull(scopeDuringDelivery(null));
+  }
+
+  private static PerApplicationScope scopeDuringDelivery (PerApplicationScope scope)
+    throws Exception {
+
+    CompletableFuture<PerApplicationScope> delivered = new CompletableFuture<>();
+    KafkaConnector connector = new KafkaConnector(new KafkaServer("localhost", 9092)) {
+
+      @Override
+      public Consumer<Long, byte[]> createConsumer (KafkaConsumerConfiguration consumerConfiguration, String instanceId, String clientId, String groupId, String... topics) {
+
+        TopicPartition partition = new TopicPartition("test-topic", 0);
+        MockConsumer<Long, byte[]> consumer = new MockConsumer<>("earliest");
+
+        consumer.assign(Collections.singleton(partition));
+        consumer.updateBeginningOffsets(Map.of(partition, 0L));
+        consumer.addRecord(new ConsumerRecord<>(partition.topic(), partition.partition(), 0L, 1L, new byte[0]));
+
+        return consumer;
+      }
+    };
+
+    // The transport has already resolved the scope. The ingester must ignore the scope of the thread starting it.
+    KafkaMessageIngester ingester = new PerApplicationScope().call(() -> new KafkaMessageIngester("test-node", "test-group", "test-topic", connector, consumerProtocolConfiguration(),
+        record -> delivered.complete(PerApplicationScope.getBound()), 1, scope).startUp());
+
+    try {
+      return delivered.get(5, TimeUnit.SECONDS);
+    } finally {
+      ingester.shutDown();
+    }
   }
 
   @Test

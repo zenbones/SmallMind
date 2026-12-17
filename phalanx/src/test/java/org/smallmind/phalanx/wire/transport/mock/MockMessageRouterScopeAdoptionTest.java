@@ -33,7 +33,7 @@
 package org.smallmind.phalanx.wire.transport.mock;
 
 import java.util.concurrent.Callable;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.smallmind.nutsnbolts.scope.PerApplicationScope;
@@ -79,34 +79,44 @@ public class MockMessageRouterScopeAdoptionTest {
     return result.get();
   }
 
-  private static PerApplicationScope scopeBoundOnTheDispatchThreadOf (MockMessageRouter messageRouter)
-    throws InterruptedException {
+  private static MockMessageListener scopeProbe (CompletableFuture<PerApplicationScope> seen) {
+
+    return new MockMessageListener() {
+
+      @Override
+      public boolean match (MockMessageProperties properties) {
+
+        return true;
+      }
+
+      @Override
+      public void handle (MockMessage message) {
+
+        seen.complete(PerApplicationScope.getBound());
+      }
+    };
+  }
+
+  private static void assertDispatchScopes (MockMessageRouter messageRouter, PerApplicationScope expected)
+    throws Exception {
 
     try {
 
-      AtomicReference<PerApplicationScope> seen = new AtomicReference<>();
-      CountDownLatch latch = new CountDownLatch(1);
+      CompletableFuture<PerApplicationScope> talk = new CompletableFuture<>();
+      CompletableFuture<PerApplicationScope> whisper = new CompletableFuture<>();
+      CompletableFuture<PerApplicationScope> response = new CompletableFuture<>();
 
-      messageRouter.getTalkRequestQueue().addListener(new MockMessageListener() {
+      messageRouter.getTalkRequestQueue().addListener(scopeProbe(talk));
+      messageRouter.getWhisperRequestTopic().addListener(scopeProbe(whisper));
+      messageRouter.getResponseTopic().addListener(scopeProbe(response));
 
-        @Override
-        public boolean match (MockMessageProperties properties) {
-
-          return true;
-        }
-
-        @Override
-        public void handle (MockMessage message) {
-
-          seen.set(PerApplicationScope.getBound());
-          latch.countDown();
-        }
-      });
       messageRouter.getTalkRequestQueue().send(new MockMessage(new byte[0]));
+      messageRouter.getWhisperRequestTopic().send(new MockMessage(new byte[0]));
+      messageRouter.getResponseTopic().send(new MockMessage(new byte[0]));
 
-      Assert.assertTrue(latch.await(DISPATCH_WAIT_SECONDS, TimeUnit.SECONDS), "the dispatch thread did not deliver the message in time");
-
-      return seen.get();
+      Assert.assertSame(talk.get(DISPATCH_WAIT_SECONDS, TimeUnit.SECONDS), expected, "talk request queue");
+      Assert.assertSame(whisper.get(DISPATCH_WAIT_SECONDS, TimeUnit.SECONDS), expected, "whisper request topic");
+      Assert.assertSame(response.get(DISPATCH_WAIT_SECONDS, TimeUnit.SECONDS), expected, "response topic");
     } finally {
       messageRouter.close();
     }
@@ -119,7 +129,7 @@ public class MockMessageRouterScopeAdoptionTest {
     PerApplicationScope perApplicationScope = new PerApplicationScope();
     MockMessageRouter messageRouter = onIsolatedThread(() -> perApplicationScope.call(() -> new MockMessageRouter(null)));
 
-    Assert.assertSame(scopeBoundOnTheDispatchThreadOf(messageRouter), perApplicationScope, "the dispatch thread must run inside the scope the router was constructed in");
+    assertDispatchScopes(messageRouter, perApplicationScope);
   }
 
   @Test
@@ -129,7 +139,7 @@ public class MockMessageRouterScopeAdoptionTest {
     PerApplicationScope perApplicationScope = new PerApplicationScope();
     MockMessageRouter messageRouter = onIsolatedThread(() -> perApplicationScope.call(() -> new MockMessageRouter(perApplicationScope)));
 
-    Assert.assertSame(scopeBoundOnTheDispatchThreadOf(messageRouter), perApplicationScope);
+    assertDispatchScopes(messageRouter, perApplicationScope);
   }
 
   @Test
@@ -143,7 +153,7 @@ public class MockMessageRouterScopeAdoptionTest {
       return new MockMessageRouter(perApplicationScope);
     });
 
-    Assert.assertSame(scopeBoundOnTheDispatchThreadOf(messageRouter), perApplicationScope);
+    assertDispatchScopes(messageRouter, perApplicationScope);
   }
 
   @Test
@@ -156,7 +166,7 @@ public class MockMessageRouterScopeAdoptionTest {
       return new MockMessageRouter(null);
     });
 
-    Assert.assertNull(scopeBoundOnTheDispatchThreadOf(messageRouter), "a router built with no scope on an unbound thread must dispatch unbound");
+    assertDispatchScopes(messageRouter, null);
   }
 
   @Test(expectedExceptions = ScopeException.class)

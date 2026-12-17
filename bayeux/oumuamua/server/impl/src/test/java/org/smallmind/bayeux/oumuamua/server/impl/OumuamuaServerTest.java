@@ -32,7 +32,10 @@
  */
 package org.smallmind.bayeux.oumuamua.server.impl;
 
+import java.lang.reflect.Field;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import jakarta.servlet.ServletConfig;
@@ -70,8 +73,7 @@ import org.testng.annotations.Test;
 /**
  * Direct unit tests for the public surface of {@link OumuamuaServer} that the existing
  * channel- and session-focused tests only exercise indirectly. The server is constructed
- * with a minimal configuration (codec + a single mock protocol) and the maintenance
- * threads are never started, so each test stays in-process and fast. Methods covered:
+ * with a minimal configuration (codec + a single mock protocol). Methods covered:
  * {@code findChannel}, {@code requireChannel}, {@code addService}/{@code getService}/
  * {@code removeService}, {@code addInitializer}, {@code addSession}/{@code getSession}/
  * {@code iterateSessions}, and the constructor's input validation.
@@ -127,6 +129,47 @@ public class OumuamuaServerTest {
 
     Assert.assertSame(server.getPerApplicationScope(), perApplicationScope);
     Assert.assertEquals(server.getExecutorService().submit(OumuamuaServerTest::probeScope).get(), "scoped");
+  }
+
+  @Test
+  public void testIdleExecutorsUseTheScopeAdoptedAtConstruction ()
+    throws Exception {
+
+    PerApplicationScope scope = new PerApplicationScope();
+
+    assertIdleExecutorScopes(scope.call(this::newServer), scope);
+  }
+
+  @Test
+  public void testIdleExecutorsStayUnboundWhenTheServerHasNoScope ()
+    throws Exception {
+
+    assertIdleExecutorScopes(newServer(), null);
+  }
+
+  private static void assertIdleExecutorScopes (OumuamuaServer<OrthodoxValue> server, PerApplicationScope expected)
+    throws Exception {
+
+    // Start on a differently bound thread. Only the binding resolved at construction belongs to the server.
+    new PerApplicationScope().call(() -> {
+      server.start(Mockito.mock(ServletConfig.class));
+
+      return null;
+    });
+    try {
+      // Probe the actual timer threads without waiting for their minute-based cleanup cycles.
+      for (String name : new String[] {"idleChannelExecutor", "idleSessionExecutor"}) {
+
+        Field field = OumuamuaServer.class.getDeclaredField(name);
+        ScheduledExecutorService executor;
+
+        field.setAccessible(true);
+        executor = (ScheduledExecutorService)field.get(server);
+        Assert.assertSame(executor.submit(PerApplicationScope::getBound).get(5, TimeUnit.SECONDS), expected, name);
+      }
+    } finally {
+      server.stop();
+    }
   }
 
   // With no scope configured and none bound on the constructing thread, the server binds nothing.
