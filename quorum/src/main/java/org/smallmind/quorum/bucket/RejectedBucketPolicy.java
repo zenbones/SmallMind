@@ -39,6 +39,10 @@ public class RejectedBucketPolicy extends BucketPolicy {
 
   private static final RejectedBucketPolicy INSTANCE = new RejectedBucketPolicy();
 
+  private RejectedBucketPolicy () {
+
+  }
+
   /**
    * Returns the shared policy instance.
    */

@@ -137,7 +137,7 @@ public final class WholeNumberPolicy extends MeteredBucketPolicy {
   }
 
   @Override
-  public Admission createDirectAdmission (boolean root, LongSupplier clock) {
+  public Accountant createDirectAccountant (boolean root, LongSupplier clock) {
 
     long capacity = Long.MAX_VALUE;
     long initial = Long.MAX_VALUE;
@@ -163,7 +163,7 @@ public final class WholeNumberPolicy extends MeteredBucketPolicy {
     return new FixedBudget(capacity, initial, startsFull);
   }
 
-  private record FixedBudget(AtomicLong remaining, boolean startsFull, long capacity) implements Admission {
+  private record FixedBudget(AtomicLong remaining, boolean startsFull, long capacity) implements Accountant {
 
     private static final long RETIRED = -1;
 
@@ -207,7 +207,7 @@ public final class WholeNumberPolicy extends MeteredBucketPolicy {
     }
   }
 
-  private static final class ContinuousBudget implements Admission {
+  private static final class ContinuousBudget implements Accountant {
 
     // Only used for the root, where every value is available for a timestamp.
     private final AtomicLong fullAt;

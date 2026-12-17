@@ -434,7 +434,7 @@ public class TokenBucketTest {
     InherentBucketKey<String> key = InherentBucketKey.of("tenant", "principal");
     TokenBucket<String, Long> bucket = new TokenBucket<>(new BucketConfiguration<String, Long>(2, input -> key, (selected, input) -> input,
       selected -> UnlimitedBucketPolicy.instance()).setSharedFactory(prefix -> UnlimitedBucketPolicy.instance()).setClock(() -> {
-      throw new AssertionError("Unlimited admission and reclamation do not need the clock");
+      throw new AssertionError("Unlimited accounting and reclamation do not need the clock");
     }));
 
     Assert.assertThrows(IllegalArgumentException.class, () -> bucket.allowed(-1L));
@@ -568,7 +568,7 @@ public class TokenBucketTest {
     Assert.assertFalse(intervalBucket.removeIfFull(replacement));
   }
 
-  public void testAdmissionRetriesIfItsNodeIsReclaimed ()
+  public void testAccountantRetriesIfItsNodeIsReclaimed ()
     throws Exception {
 
     InherentBucketKey<String> key = InherentBucketKey.of("principal");

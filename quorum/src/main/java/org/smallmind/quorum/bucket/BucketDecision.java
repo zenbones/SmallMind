@@ -33,15 +33,15 @@
 package org.smallmind.quorum.bucket;
 
 /**
- * The outcome of one admission attempt. The balance and delay describe the decision
- * at the time it was made. Other admissions can change the balance before a retry.
+ * The outcome of one accounting attempt. The balance and delay describe the decision
+ * at the time it was made. Other debits can change the balance before a retry.
  *
  * @param outcome         why the input was admitted or denied
  * @param remainingTokens smallest available whole-token balance across applicable limits,
  *                        after any debit, or {@code -1} when no balance applies
  *                        or the key could not be admitted to the tree
  * @param retryAfterNanos time for all applicable balances to cover the same cost if
- *                        there are no further debits. Zero on admission, {@code -1}
+ *                        there are no further debits. Zero on approval, {@code -1}
  *                        when there is no finite refill-based retry, and
  *                        {@link Long#MAX_VALUE} for delays beyond the representable range.
  */

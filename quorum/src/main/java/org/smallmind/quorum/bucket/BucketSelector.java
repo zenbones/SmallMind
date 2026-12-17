@@ -33,7 +33,7 @@
 package org.smallmind.quorum.bucket;
 
 /**
- * Resolves the complete bucket key for an input. Return {@code null} to deny admission.
+ * Resolves the complete bucket key for an input. Return {@code null} to deny the input.
  * Implementations must support concurrent calls.
  *
  * @param <S> the path segment type
@@ -46,7 +46,7 @@ public interface BucketSelector<S, T> {
    * Returns the bucket key for the input.
    *
    * @param input the original input
-   * @return the complete bucket path, or {@code null} to deny admission
+   * @return the complete bucket path, or {@code null} to deny the input
    */
   BucketKey<S, ?> select (T input);
 }

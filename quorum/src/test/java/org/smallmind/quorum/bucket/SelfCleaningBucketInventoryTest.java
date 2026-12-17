@@ -54,7 +54,7 @@ public class SelfCleaningBucketInventoryTest {
   private static final Stint IDLE_LIFETIME = Stint.of(10, TimeUnit.NANOSECONDS);
   private static final Stint PULSE_INTERVAL = Stint.of(1, TimeUnit.DAYS);
 
-  public void testConfiguredInventoryTracksAdmissionsAndClosesWithBucket () {
+  public void testConfiguredInventoryTracksAccountingAndClosesWithBucket () {
 
     AtomicLong clock = new AtomicLong();
     AtomicReference<SelfCleaningBucketInventory<String>> created = new AtomicReference<>();

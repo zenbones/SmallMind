@@ -915,7 +915,7 @@ juggler.startup();
 == The Bucket Framework
 
 A token bucket limits the rate of access to a resource while allowing bursts
-up to its capacity. Each admission consumes a caller-defined quantity of
+up to its capacity. Each request consumes a caller-defined quantity of
 tokens, such as a request count or a payload size in bytes. The bucket refills
 continuously up to its capacity.
 
@@ -955,7 +955,7 @@ TokenBucket<Void, Request> bucket = new TokenBucket<>(policy, request -> 1);
 ----
 
 The short limit constrains bursts and the long limit constrains sustained
-traffic. An admission must cover the full cost in every limit. A denial
+traffic. A request must cover the full cost in every limit. A denial
 spends nothing.
 
 The three-argument `BucketLimit` and `WholeNumberPolicy` constructors start
@@ -1011,7 +1011,7 @@ The quantifier receives the resolved key and the original input. The tree
 creates any missing path nodes on first use and calls the factory for the
 selected key's policy. Routing nodes get a direct balance when an input
 selects them and the factory returns a standard policy. With this
-configuration each admission charges only the selected bucket. Principals
+configuration each request charges only the selected bucket. Principals
 under the same tenant have independent
 balances, and the same principal ID in a different tenant has its own
 balance. In this example, each principal can burst up to 10,000 bytes and
@@ -1065,9 +1065,9 @@ no balance or quota lock. A request governed entirely by unlimited
 policies needs no quota arithmetic.
 
 [[quorum-bucket-custom-policies]]
-=== Custom Admission Policies
+=== Custom Accounting Policies
 
-Extend `MeteredBucketPolicy` to supply a custom admission algorithm.
+Extend `MeteredBucketPolicy` to supply a custom accounting algorithm.
 It supplies the fixed `getKind()` value `METERED`.
 Direct subclasses of `BucketPolicy` must implement `getKind()`.
 
@@ -1076,20 +1076,20 @@ A metered policy implements `createBalance` to create an initial
 immutable. Its `evaluate` method returns a `BucketPolicy.Debit` with the
 outcome and the resulting balance on approval. For a detailed evaluation,
 include the whole-token balance before debit and the retry delay. The
-default `debit` method adds those details to the admission attempt. The
+default `debit` method adds those details to the accounting attempt. The
 tree commits all applicable debits together.
 
 Balance operations must be side-effect-free because evaluation can run
 concurrently or be retried. The tree passes monotonic nanosecond time to
 each evaluation. Implement `canRetire` to report whether discarding a
-full balance and recreating it would preserve admission behavior.
-A policy may also supply a thread-safe direct `Admission` through
-`createDirectAdmission` when requests charge only that policy. The
+full balance and recreating it would preserve accounting behavior.
+A policy may also supply a thread-safe direct `Accountant` through
+`createDirectAccountant` when requests charge only that policy. The
 implementation owns its atomic debit and retirement behavior. Shared
 quotas always use the balance contract.
 
 [[quorum-bucket-decisions]]
-=== Admission Decisions
+=== Accounting Decisions
 
 Use `tryConsume(input)` instead of `allowed(input)` when the caller needs
 the remaining balance or a retry delay. Both methods attempt a debit.
@@ -1128,15 +1128,15 @@ The retry delay is `-1` when refill alone cannot make the attempt succeed.
 | `NODE_LIMIT_REACHED` | The path requires more child nodes than the tree can hold.
 |===
 
-[[quorum-bucket-admission]]
-=== Admission, Ownership, And Limits
+[[quorum-bucket-accounting]]
+=== Accounting, Ownership, And Limits
 
 * Costs, capacities, and refill quantities are non-negative whole-token
   values. Choose a smaller token unit if the application needs fractional
   costs. The refill period must be positive. A zero refill quantity gives
   the bucket a fixed budget. Zero-cost inputs can pass an empty balance,
   and a request costing exactly the available balance can pass.
-* A null selector result or a rejected policy denies admission. A
+* A null selector result or a rejected policy denies the request. A
   negative cost throws `IllegalArgumentException`. Exceptions from
   caller-supplied strategies propagate to the caller.
 * The maximum child-node count applies to the entire tree and includes
@@ -1147,22 +1147,22 @@ The retry delay is `-1` when refill alone cannot make the attempt succeed.
   owned by that node, including its shared quota, must start full and be
   full at removal. A limit with periodic credits retains its refill phase
   and prevents removal. Remove empty routing parents separately after
-  their children. A later admission to a removed key resolves its
+  their children. A later request for a removed key resolves its
   policies again.
 * Each root owns its tree and balances in the current JVM. The selector and
   quantifier must support concurrent calls. First-time bucket creation is
   serialized per tree, so factories should return promptly and must avoid
   calling back into that tree. Targets without shared quotas update all
-  their limits together with compare-and-set. Admissions with shared quotas
-  take the applicable quota locks in root-to-leaf order. Boolean admission can
-  stop at the first denial. Detailed admission evaluates every applicable limit
+  their limits together with compare-and-set. Requests with shared quotas
+  take the applicable quota locks in root-to-leaf order. Boolean accounting can
+  stop at the first denial. Detailed accounting evaluates every applicable limit
   to report the remaining balance and retry delay.
 * Standard policies calculate refill from monotonic elapsed time and
   preserve fractional accrual between whole-token debits. Each limit uses primitive arithmetic when
   the period and scaled capacity fit in a `long`, with exact
   arbitrary-precision arithmetic for larger configurations.
-  A direct admission with a fixed budget updates a single atomic token
-  count. At the root, a direct admission with one continuous limit can
+  A direct accountant with a fixed budget updates a single atomic token
+  count. At the root, a direct accountant with one continuous limit can
   update a single atomic timestamp when each token accrues in a whole
   number of nanoseconds and the time to fill the bucket fits in a `long`.
   A denied call spends no tokens.

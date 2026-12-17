@@ -41,7 +41,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.LongSupplier;
 import java.util.function.ToLongFunction;
 import org.smallmind.quorum.bucket.BucketDecision.DecisionOutcome;
-import org.smallmind.quorum.bucket.BucketPolicy.Admission;
+import org.smallmind.quorum.bucket.BucketPolicy.Accountant;
 import org.smallmind.quorum.bucket.BucketPolicy.Attempt;
 import org.smallmind.quorum.bucket.BucketPolicy.Balance;
 import org.smallmind.quorum.bucket.BucketPolicy.Kind;
@@ -120,7 +120,7 @@ public final class TokenBucket<S, T> implements AutoCloseable {
   }
 
   /**
-   * Closes the configured inventory once. Subsequent admissions use the same
+   * Closes the configured inventory once. Subsequent accounting uses the same
    * tree without inventory tracking.
    */
   @Override
@@ -154,7 +154,7 @@ public final class TokenBucket<S, T> implements AutoCloseable {
    * from that same attempt.
    *
    * @param input the original input to evaluate
-   * @return the admission decision
+   * @return the accounting decision
    * @throws IllegalArgumentException if the quantifier returns a negative cost
    */
   public BucketDecision tryConsume (T input) {
@@ -251,44 +251,44 @@ public final class TokenBucket<S, T> implements AutoCloseable {
     }
 
     Node<S> node = (inventory == null) ? findNode(key) : null;
-    Admission admission = (node == null) ? null : node.admission;
+    Accountant accountant = (node == null) ? null : node.accountant;
 
     while (true) {
-      if (admission == null) {
-        Resolution resolution = (inventory == null) ? initialize(key) : resolveTrackedAdmission(key);
+      if (accountant == null) {
+        Resolution resolution = (inventory == null) ? initialize(key) : resolveTrackedAccounting(key);
 
         if (resolution.denial() != null) {
           return resolution.denial();
         }
-        admission = resolution.admission();
+        accountant = resolution.accountant();
       }
 
-      BucketDecision decision = admission.consume(quantity, detailed);
+      BucketDecision decision = accountant.consume(quantity, detailed);
 
       if (decision != null) {
         return decision;
       }
-      // Recheck under the tree lock if the previous admission was retired.
-      admission = null;
+      // Recheck under the tree lock if the previous accountant was retired.
+      accountant = null;
     }
   }
 
-  private Resolution resolveTrackedAdmission (BucketKey<S, ?> key) {
+  private Resolution resolveTrackedAccounting (BucketKey<S, ?> key) {
 
     synchronized (root) {
 
       Node<S> node = findNode(key);
-      Admission admission = (node == null) ? null : node.admission;
+      Accountant accountant = (node == null) ? null : node.accountant;
       Resolution resolution;
 
-      if (admission == null) {
+      if (accountant == null) {
         resolution = initialize(key);
         if (resolution.denial() != null) {
           return resolution;
         }
         node = findNode(key);
       } else {
-        resolution = new Resolution(admission, null);
+        resolution = new Resolution(accountant, null);
       }
 
       if (inventory != null) {
@@ -336,8 +336,8 @@ public final class TokenBucket<S, T> implements AutoCloseable {
 
       int missing = segments.size() - firstMissing;
 
-      if ((missing == 0) && (node.admission != null)) {
-        return new Resolution(node.admission, null);
+      if ((missing == 0) && (node.accountant != null)) {
+        return new Resolution(node.accountant, null);
       }
       if (missing > (maximumChildNodes - childNodes)) {
         return TREE_FULL;
@@ -371,19 +371,19 @@ public final class TokenBucket<S, T> implements AutoCloseable {
         }
       }
 
-      Admission admission = createAdmission(policy, shared, node, segments.isEmpty());
+      Accountant accountant = createAccountant(policy, shared, node, segments.isEmpty());
       BucketInventory<S> current = inventory;
 
       if ((created != null) && (current != null)) {
         registerNodes(current, created);
       }
-      node.admission = admission;
+      node.accountant = accountant;
       if (firstNew != null) {
         parent.addChild(segments.get(firstMissing), firstNew);
         childNodes += missing;
       }
 
-      return new Resolution(admission, null);
+      return new Resolution(accountant, null);
     }
   }
 
@@ -409,19 +409,19 @@ public final class TokenBucket<S, T> implements AutoCloseable {
     }
   }
 
-  private Admission createAdmission (BucketPolicy policy, List<SharedBalance> shared, Node<S> node, boolean root) {
+  private Accountant createAccountant (BucketPolicy policy, List<SharedBalance> shared, Node<S> node, boolean root) {
 
     if ((policy.getKind() == Kind.METERED) && shared.isEmpty()) {
-      Admission directAdmission = policy.createDirectAdmission(root, clock);
+      Accountant directAccountant = policy.createDirectAccountant(root, clock);
 
-      if (directAdmission != null) {
-        return directAdmission;
+      if (directAccountant != null) {
+        return directAccountant;
       }
     }
 
     AtomicReference<Balance> balance = (policy.getKind() == Kind.METERED) ? createBalance(policy) : null;
 
-    return new QuotaAdmission(balance, List.copyOf(shared), node, clock);
+    return new QuotaAccountant(balance, List.copyOf(shared), node, clock);
   }
 
   private Node<S> createNode (BucketKey<S, ?> key, int length, Node<S> parent, S segment) {
@@ -458,13 +458,13 @@ public final class TokenBucket<S, T> implements AutoCloseable {
 
   private boolean retire (Node<S> node) {
 
-    Admission admission = node.admission;
+    Accountant accountant = node.accountant;
 
-    if (admission != null) {
-      return admission.retire();
+    if (accountant != null) {
+      return accountant.retire();
     }
 
-    // A childless routing node without an admission has no writers to its balance.
+    // A childless routing node without an accountant has no writers to its balance.
     return (node.shared == null) || node.shared.balance().get().canRetire(clock.getAsLong());
   }
 
@@ -480,7 +480,7 @@ public final class TokenBucket<S, T> implements AutoCloseable {
     private final SharedBalance shared;
     private final boolean rejected;
     private volatile ConcurrentHashMap<S, Node<S>> children;
-    private volatile Admission admission;
+    private volatile Accountant accountant;
 
     private Node (Node<S> parent, S segment, SharedBalance shared, boolean rejected) {
 
@@ -519,7 +519,7 @@ public final class TokenBucket<S, T> implements AutoCloseable {
     }
   }
 
-  private record Resolution(Admission admission, BucketDecision denial) {
+  private record Resolution(Accountant accountant, BucketDecision denial) {
 
   }
 
@@ -527,13 +527,13 @@ public final class TokenBucket<S, T> implements AutoCloseable {
 
   }
 
-  private record QuotaAdmission(AtomicReference<Balance> direct, List<SharedBalance> shared, Node<?> node, LongSupplier clock) implements Admission {
+  private record QuotaAccountant(AtomicReference<Balance> direct, List<SharedBalance> shared, Node<?> node, LongSupplier clock) implements Accountant {
 
     @Override
     public BucketDecision consume (long quantity, boolean detailed) {
 
       if ((!detailed && (quantity == 0)) || ((direct == null) && shared.isEmpty())) {
-        return (node.admission == this) ? BucketDecision.alwaysAllowed() : null;
+        return (node.accountant == this) ? BucketDecision.alwaysAllowed() : null;
       }
 
       Attempt attempt = detailed ? new Attempt() : null;
@@ -547,7 +547,7 @@ public final class TokenBucket<S, T> implements AutoCloseable {
       lock();
       try {
         if ((direct == null) && (node.shared == null)) {
-          node.admission = null;
+          node.accountant = null;
           return true;
         }
 
@@ -560,7 +560,7 @@ public final class TokenBucket<S, T> implements AutoCloseable {
             return false;
           }
           if ((direct == null) || direct.compareAndSet(previous, null)) {
-            node.admission = null;
+            node.accountant = null;
             return true;
           }
         }
@@ -598,7 +598,7 @@ public final class TokenBucket<S, T> implements AutoCloseable {
 
       lock();
       try {
-        if (node.admission != this) {
+        if (node.accountant != this) {
           return null;
         }
 

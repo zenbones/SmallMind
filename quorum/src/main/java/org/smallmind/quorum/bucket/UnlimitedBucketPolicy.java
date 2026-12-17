@@ -39,6 +39,10 @@ public class UnlimitedBucketPolicy extends BucketPolicy {
 
   private static final UnlimitedBucketPolicy INSTANCE = new UnlimitedBucketPolicy();
 
+  private UnlimitedBucketPolicy () {
+
+  }
+
   /**
    * Returns the shared policy instance.
    */

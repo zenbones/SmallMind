@@ -38,7 +38,7 @@ import java.util.function.LongSupplier;
 import org.smallmind.quorum.bucket.BucketDecision.DecisionOutcome;
 
 /**
- * The admission policy for a selected key or shared prefix. A metered policy
+ * The accounting policy for a selected key or shared prefix. A metered policy
  * creates an independent balance for each place where the policy is applied.
  */
 public abstract class BucketPolicy {
@@ -49,7 +49,7 @@ public abstract class BucketPolicy {
   public enum Kind {
 
     /**
-     * Uses a balance to evaluate and charge admissions.
+     * Uses a balance to evaluate and charge debits.
      */
     METERED,
     /**
@@ -75,7 +75,7 @@ public abstract class BucketPolicy {
     /**
      * Evaluates a debit without changing the current balance or performing
      * side effects. A zero cost is always admissible and leaves it unchanged.
-     * Approval uses exactly the supplied quantity. For a boolean admission,
+     * Approval uses exactly the supplied quantity. For boolean accounting,
      * {@link DecisionOutcome#RATE_LIMITED} may represent any denial.
      *
      * @param now      the current value of the tree's monotonic nanosecond clock
@@ -86,11 +86,11 @@ public abstract class BucketPolicy {
     Debit evaluate (long now, long quantity, boolean detailed);
 
     /**
-     * Evaluates a debit and includes its details in the admission attempt when requested.
+     * Evaluates a debit and includes its details in the accounting attempt when requested.
      *
      * @param now      the current value of the tree's monotonic nanosecond clock
      * @param quantity the non-negative token cost
-     * @param attempt  the detailed result to report to, or {@code null} for a boolean admission
+     * @param attempt  the detailed result to report to, or {@code null} for boolean accounting
      * @return the balance after an allowed debit, or {@code null} on denial
      */
     default Balance debit (long now, long quantity, Attempt attempt) {
@@ -106,7 +106,7 @@ public abstract class BucketPolicy {
 
     /**
      * Returns whether recreating a full balance at this time preserves the
-     * policy's admission behavior.
+     * policy's accounting behavior.
      *
      * @param now the current value of the tree's monotonic nanosecond clock
      * @return whether this balance is safe to discard
@@ -115,9 +115,9 @@ public abstract class BucketPolicy {
   }
 
   /**
-   * An optional thread-safe direct admission for a node with no shared balances.
+   * An optional thread-safe direct accountant for a node with no shared balances.
    */
-  public interface Admission {
+  public interface Accountant {
 
     /**
      * Evaluates and, on success, charges a debit atomically.
@@ -129,10 +129,10 @@ public abstract class BucketPolicy {
     BucketDecision consume (long quantity, boolean detailed);
 
     /**
-     * Atomically retires the admission if recreating its full balance would
+     * Atomically retires the accountant if recreating its full balance would
      * preserve the policy's behavior. After retirement, consume returns {@code null}.
      *
-     * @return whether this call retired the admission
+     * @return whether this call retired the accountant
      */
     boolean retire ();
   }
@@ -168,14 +168,14 @@ public abstract class BucketPolicy {
   public abstract Balance createBalance (long now);
 
   /**
-   * Optionally creates a thread-safe direct admission for a metered node
+   * Optionally creates a thread-safe direct accountant for a metered node
    * whose requests charge only this policy.
    *
    * @param root  whether this is the root node, which is never retired
    * @param clock the tree's monotonic nanosecond clock
-   * @return the admission, or {@code null} to use the standard balance path
+   * @return the accountant, or {@code null} to use the standard balance path
    */
-  public Admission createDirectAdmission (boolean root, LongSupplier clock) {
+  public Accountant createDirectAccountant (boolean root, LongSupplier clock) {
 
     return null;
   }
@@ -220,7 +220,7 @@ public abstract class BucketPolicy {
   }
 
   /**
-   * Collects the results of metered balances for one detailed admission attempt.
+   * Collects the results of metered balances for one detailed accounting attempt.
    */
   public static final class Attempt {
 
