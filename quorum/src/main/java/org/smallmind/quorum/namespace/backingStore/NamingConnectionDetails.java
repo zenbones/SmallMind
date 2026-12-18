@@ -46,6 +46,7 @@ public class NamingConnectionDetails {
   private final String userName;
   private final String password;
   private final int port;
+  private String socketFactoryClassName;
   private boolean tls = false;
 
   /**
@@ -126,5 +127,28 @@ public class NamingConnectionDetails {
   public String getPassword () {
 
     return password;
+  }
+
+  /**
+   * Returns the name of the socket factory class that TLS connections should use.
+   *
+   * @return the class name, or {@code null} to use the JVM's default socket factory
+   */
+  public String getSocketFactoryClassName () {
+
+    return socketFactoryClassName;
+  }
+
+  /**
+   * Sets the name of the socket factory class that TLS connections should use.
+   * Leaving this unset ({@code null}) uses the JVM's default socket factory. Under FIPS, set it to {@code org.smallmind.quorum.namespace.backingStore.ldap.SecurityDefaultsSocketFactory}.
+   * The class must be public, have a public static {@code getDefault()} method returning a {@link javax.net.SocketFactory}, and be loadable by the JNDI provider.
+   * It applies only when {@link #useTLS()} is {@code true}.
+   *
+   * @param socketFactoryClassName the fully qualified class name
+   */
+  public void setSocketFactoryClassName (String socketFactoryClassName) {
+
+    this.socketFactoryClassName = socketFactoryClassName;
   }
 }

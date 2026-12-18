@@ -53,9 +53,11 @@ import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.LinkedList;
 import org.smallmind.nutsnbolts.resource.Resource;
 import org.smallmind.nutsnbolts.resource.ResourceException;
+import org.smallmind.nutsnbolts.security.SecurityDefaults;
 
 /**
- * Utility methods for constructing a JKS {@link KeyStore} from a PKCS8 private key and an X509 certificate chain.
+ * Utility methods for constructing a {@link KeyStore} from a PKCS8 private key and an X509 certificate chain.
+ * The keystore is JKS from the {@code SUN} provider in the non-FIPS build and BCFKS from the {@code BCFIPS} provider in the FIPS build, see {@link SecurityDefaults}.
  */
 public class KeyStoreUtility {
 
@@ -77,16 +79,16 @@ public class KeyStoreUtility {
    * 4) Once the certificate has been generated collect it and any intermediate and/or root certificates
    * 5) openssl pkcs8 -topk8 -nocrypt -in <private key file name>.key -out <private key file name>.key.der -outform der
    * 6) openssl x509 -in <cert file name>.cert -out <cert file name>.cert.der -outform der - for each cert
-   * 7) Run this utility which will generate a JKS format keystore file
+   * 7) Run this utility which will generate a keystore file of the type given by SecurityDefaults.getKeyStoreType()
    */
 
   /**
-   * Builds a JKS keystore from a PKCS8 private key and an ordered X509 certificate chain, writes it to the user's
+   * Builds a keystore from a PKCS8 private key and an ordered X509 certificate chain, writes it to the user's
    * home directory, and returns a descriptor with the resolved path, name, alias, and password.
    * Blank or null values for {@code keystoreName}, {@code keystoreAlias}, and {@code keystorePassword} fall back
-   * to {@code keystore.jks}, {@code mykeystore}, and {@code changeit} respectively.
+   * to {@code keystore} plus the file suffix of {@link SecurityDefaults#getKeyStoreFileSuffix()} ({@code .jks} or {@code .bcfks}), {@code mykeystore}, and {@code changeit} respectively.
    *
-   * @param keystoreName     file name of the keystore to create; a {@code .jks} extension is appended when absent
+   * @param keystoreName     file name of the keystore to create; the file suffix of {@link SecurityDefaults#getKeyStoreFileSuffix()} is appended when absent
    * @param keystoreAlias    alias under which the key and certificate chain are stored
    * @param keystorePassword password protecting the keystore
    * @param keyResource      resource supplying the DER-encoded PKCS8 private key
@@ -95,7 +97,7 @@ public class KeyStoreUtility {
    * @throws IOException              if reading key material or writing the keystore file fails
    * @throws ResourceException        if any provided resource cannot be opened
    * @throws KeyStoreException        if keystore initialization or entry storage fails
-   * @throws NoSuchProviderException  if the JKS provider is unavailable
+   * @throws NoSuchProviderException  if the keystore provider is not registered
    * @throws NoSuchAlgorithmException if a required cryptographic algorithm is missing
    * @throws CertificateException     if any certificate cannot be parsed or stored
    * @throws InvalidKeySpecException  if the private key cannot be reconstructed from the provided bytes
@@ -103,7 +105,8 @@ public class KeyStoreUtility {
   public static KeyStoreInfo construct (String keystoreName, String keystoreAlias, String keystorePassword, Resource keyResource, Resource... certResources)
     throws IOException, ResourceException, KeyStoreException, NoSuchProviderException, NoSuchAlgorithmException, CertificateException, InvalidKeySpecException {
 
-    String validatedName = ((keystoreName == null) || keystoreName.isEmpty()) ? "keystore.jks" : keystoreName.endsWith(".jks") ? keystoreName : keystoreName + ".jks";
+    String keystoreSuffix = SecurityDefaults.getKeyStoreFileSuffix();
+    String validatedName = ((keystoreName == null) || keystoreName.isEmpty()) ? "keystore" + keystoreSuffix : keystoreName.endsWith(keystoreSuffix) ? keystoreName : keystoreName + keystoreSuffix;
     Path keystorePath = Paths.get(System.getProperty("user.home"), validatedName);
     KeyStoreInfo keyStoreInfo = new KeyStoreInfo(keystorePath);
     char[] passwordArray = generatePasswordArray(keystorePassword, keyStoreInfo);
@@ -138,21 +141,21 @@ public class KeyStoreUtility {
   }
 
   /**
-   * Creates an empty JKS keystore at the given path and returns it in a loaded, writable state.
+   * Creates an empty keystore at the given path and returns it in a loaded, writable state.
    *
    * @param keystorePath  the path where the keystore file will be written
    * @param passwordArray the password used to protect and load the keystore
    * @return a loaded {@link KeyStore} ready for modification
    * @throws IOException              if the keystore file cannot be created or read
-   * @throws KeyStoreException        if the JKS keystore type cannot be instantiated
-   * @throws NoSuchProviderException  if the SUN provider is unavailable
+   * @throws KeyStoreException        if the keystore type cannot be instantiated
+   * @throws NoSuchProviderException  if the keystore provider is not registered
    * @throws NoSuchAlgorithmException if the keystore integrity algorithm is missing
    * @throws CertificateException     if the keystore cannot be initialized or loaded
    */
   private static KeyStore initializeKeystore (Path keystorePath, char[] passwordArray)
     throws IOException, KeyStoreException, NoSuchProviderException, NoSuchAlgorithmException, CertificateException {
 
-    KeyStore keyStore = KeyStore.getInstance("JKS", "SUN");
+    KeyStore keyStore = SecurityDefaults.newKeyStore();
 
     keyStore.load(null, passwordArray);
     keyStore.store(Files.newOutputStream(keystorePath, StandardOpenOption.WRITE, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING), passwordArray);

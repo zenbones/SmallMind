@@ -42,6 +42,7 @@ import org.springframework.beans.factory.InitializingBean;
 public class SecurityProviderInitializingBean implements InitializingBean {
 
   private Provider[] providers;
+  private boolean insertFirst;
 
   /**
    * Sets the array of security providers to be registered at initialization.
@@ -54,7 +55,19 @@ public class SecurityProviderInitializingBean implements InitializingBean {
   }
 
   /**
-   * Registers all configured security providers with the JVM by calling {@link Security#addProvider(Provider)} for each.
+   * Sets whether the providers are placed at the front of the JVM's provider order. The default is {@code false}, which appends them.
+   * When {@code true}, the providers take positions 1, 2, and so on in the order supplied. A provider whose name is already registered is moved, keeping the registered instance, and the supplied instance is not used.
+   *
+   * @param insertFirst {@code true} to place the providers ahead of those already registered
+   */
+  public void setInsertFirst (boolean insertFirst) {
+
+    this.insertFirst = insertFirst;
+  }
+
+  /**
+   * Registers all configured security providers with the JVM. By default each is appended with {@link Security#addProvider(Provider)}, which leaves a provider that is already registered where it is.
+   * When {@code insertFirst} is set, each is placed at the front with {@link Security#insertProviderAt(Provider, int)}.
    *
    * @throws Exception if provider registration fails
    */
@@ -62,8 +75,21 @@ public class SecurityProviderInitializingBean implements InitializingBean {
   public void afterPropertiesSet ()
     throws Exception {
 
+    int position = 1;
+
     for (Provider provider : providers) {
-      Security.addProvider(provider);
+      if (!insertFirst) {
+        Security.addProvider(provider);
+      } else {
+
+        Provider registered = Security.getProvider(provider.getName());
+
+        if (registered != null) {
+          Security.removeProvider(registered.getName());
+        }
+
+        Security.insertProviderAt((registered != null) ? registered : provider, position++);
+      }
     }
   }
 }

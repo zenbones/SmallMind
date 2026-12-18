@@ -58,7 +58,6 @@ public class Argon2IDPasswordEngine implements PasswordEngine {
   private final int parallelism;
 
   static {
-
     try {
       SECURE_RANDOM = SecureRandom.getInstance("SHA1PRNG");
     } catch (NoSuchAlgorithmException noSuchAlgorithmException) {
@@ -70,11 +69,11 @@ public class Argon2IDPasswordEngine implements PasswordEngine {
   }
 
   /**
-   * Constructs an engine with default Argon2id parameters (2 iterations, 32-byte salt, 64 KiB memory, 32-byte hash, 1 thread).
+   * Constructs an engine with default Argon2id parameters (2 iterations, 32-byte salt, 64 MiB (65536 KiB) memory, 32-byte hash, 1 thread).
    */
   public Argon2IDPasswordEngine () {
 
-    this(2, 32, 66536, 32, 1);
+    this(2, 32, 65536, 32, 1);
   }
 
   /**
@@ -84,7 +83,7 @@ public class Argon2IDPasswordEngine implements PasswordEngine {
    */
   public Argon2IDPasswordEngine (int iterations) {
 
-    this(iterations, 32, 66536, 32, 1);
+    this(iterations, 32, 65536, 32, 1);
   }
 
   /**

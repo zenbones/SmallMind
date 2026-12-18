@@ -38,6 +38,7 @@ import java.lang.annotation.Annotation;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import org.eclipse.jetty.util.ssl.SslContextFactory;
 import org.smallmind.nutsnbolts.resource.ResourceException;
 import org.smallmind.web.jetty.installer.FilterInstaller;
 import org.smallmind.web.jetty.installer.ListenerInstaller;
@@ -131,6 +132,73 @@ public class JettySupportTypesTest {
     Assert.assertFalse(info.isRequireClientAuth());
     Assert.assertNull(info.getKeySSLStore());
     Assert.assertNull(info.getTrustSSLStore());
+    Assert.assertNull(info.getKeyStoreType());
+    Assert.assertNull(info.getKeyStoreProvider());
+    Assert.assertNull(info.getTrustStoreType());
+    Assert.assertNull(info.getTrustStoreProvider());
+    Assert.assertNull(info.getSslProvider());
+    Assert.assertNull(info.getIncludeProtocols());
+    Assert.assertNull(info.getIncludeCipherSuites());
+  }
+
+  public void testSSLInfoProviderSettingsReachContextFactory ()
+    throws Exception {
+
+    SSLInfo info = new SSLInfo();
+
+    info.setKeySSLStore(emptyStore());
+    info.setTrustSSLStore(emptyStore());
+    info.setKeyStoreType("BCFKS");
+    info.setKeyStoreProvider("BCFIPS");
+    info.setTrustStoreType("BCFKS");
+    info.setTrustStoreProvider("BCFIPS");
+    info.setSslProvider("BCJSSE");
+    info.setIncludeProtocols(new String[] {"TLSv1.2", "TLSv1.3"});
+    info.setIncludeCipherSuites(new String[] {"TLS_AES_256_GCM_SHA384"});
+
+    SslContextFactory.Server factory = JettyInitializingBean.newSslContextFactory(info);
+
+    Assert.assertEquals(factory.getKeyStoreType(), "BCFKS");
+    Assert.assertEquals(factory.getKeyStoreProvider(), "BCFIPS");
+    Assert.assertEquals(factory.getTrustStoreType(), "BCFKS");
+    Assert.assertEquals(factory.getTrustStoreProvider(), "BCFIPS");
+    Assert.assertEquals(factory.getProvider(), "BCJSSE");
+    Assert.assertEquals(factory.getIncludeProtocols(), new String[] {"TLSv1.2", "TLSv1.3"});
+    Assert.assertEquals(factory.getIncludeCipherSuites(), new String[] {"TLS_AES_256_GCM_SHA384"});
+  }
+
+  public void testUnsetProviderSettingsLeaveJettyDefaults ()
+    throws Exception {
+
+    SSLInfo info = new SSLInfo();
+    SslContextFactory.Server defaults = new SslContextFactory.Server();
+
+    info.setKeySSLStore(emptyStore());
+    info.setTrustSSLStore(emptyStore());
+
+    SslContextFactory.Server factory = JettyInitializingBean.newSslContextFactory(info);
+
+    Assert.assertEquals(factory.getKeyStoreType(), defaults.getKeyStoreType());
+    Assert.assertEquals(factory.getKeyStoreProvider(), defaults.getKeyStoreProvider());
+    Assert.assertEquals(factory.getTrustStoreType(), defaults.getTrustStoreType());
+    Assert.assertEquals(factory.getProvider(), defaults.getProvider());
+    Assert.assertEquals(factory.getIncludeProtocols(), defaults.getIncludeProtocols());
+    Assert.assertEquals(factory.getIncludeCipherSuites(), defaults.getIncludeCipherSuites());
+  }
+
+  private static SSLStore emptyStore ()
+    throws IOException {
+
+    SSLStore store = new SSLStore();
+    Path storeFile = Files.createTempFile("jetty-sslstore", ".bin");
+
+    storeFile.toFile().deleteOnExit();
+    Files.write(storeFile, new byte[] {1});
+
+    store.setResource("file:" + storeFile.toAbsolutePath());
+    store.setPassword("changeit");
+
+    return store;
   }
 
   public void testSSLInfoAccessors () {

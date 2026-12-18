@@ -40,6 +40,7 @@ import java.security.KeyStore;
 import java.security.ProtectionDomain;
 import java.security.cert.Certificate;
 import org.smallmind.nutsnbolts.resource.ResourceException;
+import org.smallmind.nutsnbolts.security.SecurityDefaults;
 
 /**
  * Utility class for verifying that a loaded class is signed with a trusted certificate from a given keystore.
@@ -54,7 +55,7 @@ public class ClassVerifier {
    *
    * @param clazz        the class whose signature is to be verified
    * @param secureStore  the keystore material (bytes and password) used to load the trusted certificate
-   * @param keyStoreType the keystore type (e.g. {@code "JKS"}), or {@code null} to use the platform default
+   * @param keyStoreType the keystore type (e.g. {@code "JKS"}), or {@code null} to use {@link SecurityDefaults#getDefaultKeyStoreType()}
    * @param alias        the alias identifying the certificate entry in the keystore
    * @return {@code true} if the class is signed and the signature verifies; {@code false} if the class is unsigned
    * @throws GeneralSecurityException   if the certificate verification fails
@@ -77,7 +78,7 @@ public class ClassVerifier {
 
         if ((certificates = codeSource.getCertificates()) != null) {
 
-          KeyStore keyStore = KeyStore.getInstance((keyStoreType != null) ? keyStoreType : KeyStore.getDefaultType());
+          KeyStore keyStore = KeyStore.getInstance((keyStoreType != null) ? keyStoreType : SecurityDefaults.getDefaultKeyStoreType());
           Certificate publicCertificate;
 
           keyStore.load(new ByteArrayInputStream(secureStore.getBytes()), secureStore.getPassword().toCharArray());
@@ -85,7 +86,7 @@ public class ClassVerifier {
           if ((publicCertificate = keyStore.getCertificate(alias)) == null) {
             throw new ClassVerificationException("Incorrect alias(%s) provided for class verification");
           } else {
-            certificates[0].verify(publicCertificate.getPublicKey());
+            SecurityDefaults.verify(certificates[0], publicCertificate.getPublicKey());
 
             return true;
           }

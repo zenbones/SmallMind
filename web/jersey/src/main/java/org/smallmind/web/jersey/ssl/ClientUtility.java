@@ -39,6 +39,7 @@ import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
 import jakarta.ws.rs.client.ClientBuilder;
+import org.smallmind.nutsnbolts.security.SecurityDefaults;
 import org.smallmind.nutsnbolts.ssl.NaiveHostNameVerifier;
 import org.smallmind.nutsnbolts.ssl.NaiveTrustManager;
 
@@ -49,6 +50,8 @@ public class ClientUtility {
 
   /**
    * Creates a {@link ClientBuilder} configured with a trust-all {@link SSLContext} and a permissive hostname verifier.
+   * The context comes from {@link SecurityDefaults#newSSLContext(String)}, so in the FIPS flavor the {@code BCJSSE} provider must already be registered.
+   * The trust-all behavior is not FIPS-compliant. It also replaces the JVM-wide default {@code HttpsURLConnection} socket factory.
    *
    * @return a client builder ready to build SSL-permissive clients
    * @throws NoSuchAlgorithmException if the TLS algorithm is not available in the current JVM
@@ -57,7 +60,7 @@ public class ClientUtility {
   public static ClientBuilder clientBuilder ()
     throws NoSuchAlgorithmException, KeyManagementException {
 
-    SSLContext ctx = SSLContext.getInstance("TLS");
+    SSLContext ctx = SecurityDefaults.newSSLContext("TLS");
 
     ctx.init(null, new TrustManager[] {new NaiveTrustManager()}, new SecureRandom());
 

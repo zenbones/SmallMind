@@ -43,6 +43,7 @@ import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
 import org.smallmind.nutsnbolts.lang.StaticInitializationError;
+import org.smallmind.nutsnbolts.security.SecurityDefaults;
 
 /**
  * {@link SSLSocketFactory} that trusts all certificates via {@link NaiveTrustManager}, suitable for testing against
@@ -72,7 +73,7 @@ public class NaiveSSLSocketFactory extends SSLSocketFactory {
     throws KeyManagementException, NoSuchAlgorithmException {
 
     TrustManager[] trustManagers = new TrustManager[] {new NaiveTrustManager()};
-    SSLContext context = SSLContext.getInstance("SSL");
+    SSLContext context = SecurityDefaults.newSSLContext("SSL");
     context.init(new KeyManager[0], trustManagers, new SecureRandom());
 
     internalSSLSocketFactory = context.getSocketFactory();

@@ -36,8 +36,8 @@ import java.security.InvalidAlgorithmParameterException;
 import java.security.InvalidKeyException;
 import java.security.Key;
 import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import javax.crypto.BadPaddingException;
+import javax.crypto.Cipher;
 import javax.crypto.IllegalBlockSizeException;
 import javax.crypto.NoSuchPaddingException;
 import javax.crypto.spec.GCMParameterSpec;
@@ -49,8 +49,8 @@ import org.smallmind.nutsnbolts.security.EncryptionUtility;
 public enum Encryption {
 
   /**
-   * Authenticated AES encryption using AES/GCM/NoPadding with a 128-bit tag. Every call generates a fresh random 96-bit initialization vector, and the
-   * payload is laid out as the 12-byte IV followed by the ciphertext and tag.
+   * Authenticated AES encryption using AES/GCM/NoPadding with a 128-bit tag. Every call has the cipher provider generate a fresh random 96-bit initialization vector,
+   * which is read back from the cipher, so under FIPS the IV is generated inside the module. The payload is laid out as the 12-byte IV followed by the ciphertext and tag.
    */
   AES {
 
@@ -59,7 +59,7 @@ public enum Encryption {
     private static final int TAG_BITS = 128;
 
     /**
-     * Encrypts the supplied bytes with AES/GCM/NoPadding using the provided key and a freshly generated random IV.
+     * Encrypts the supplied bytes with AES/GCM/NoPadding using the provided key and an IV that the cipher provider generates.
      *
      * @param key           the AES key used for encryption
      * @param toBeEncrypted the clear-text bytes to encrypt
@@ -75,14 +75,24 @@ public enum Encryption {
     public byte[] encrypt (Key key, byte[] toBeEncrypted)
       throws NoSuchAlgorithmException, NoSuchPaddingException, InvalidKeyException, InvalidAlgorithmParameterException, IllegalBlockSizeException, BadPaddingException {
 
-      byte[] iv = generateIv();
-      byte[] encrypted = EncryptionUtility.encrypt(key, TRANSFORMATION, toBeEncrypted, new GCMParameterSpec(TAG_BITS, iv));
-      byte[] payload = new byte[iv.length + encrypted.length];
+      Cipher cipher = Cipher.getInstance(TRANSFORMATION);
 
-      System.arraycopy(iv, 0, payload, 0, iv.length);
-      System.arraycopy(encrypted, 0, payload, iv.length, encrypted.length);
+      cipher.init(Cipher.ENCRYPT_MODE, key);
 
-      return payload;
+      byte[] iv = cipher.getIV();
+
+      if (iv.length != IV_LENGTH) {
+        throw new InvalidAlgorithmParameterException("The cipher provider generated a " + iv.length + " byte IV rather than " + IV_LENGTH);
+      } else {
+
+        byte[] encrypted = cipher.doFinal(toBeEncrypted);
+        byte[] payload = new byte[iv.length + encrypted.length];
+
+        System.arraycopy(iv, 0, payload, 0, iv.length);
+        System.arraycopy(encrypted, 0, payload, iv.length, encrypted.length);
+
+        return payload;
+      }
     }
 
     /**
@@ -113,19 +123,7 @@ public enum Encryption {
         return EncryptionUtility.decrypt(key, TRANSFORMATION, body, new GCMParameterSpec(TAG_BITS, encrypted, 0, IV_LENGTH));
       }
     }
-
-    // The single place the IV originates; a provider-generated IV (for FIPS approved mode) would replace this and the spec passed above
-    private byte[] generateIv () {
-
-      byte[] iv = new byte[IV_LENGTH];
-
-      SECURE_RANDOM.nextBytes(iv);
-
-      return iv;
-    }
   };
-
-  private static final SecureRandom SECURE_RANDOM = new SecureRandom();
 
   /**
    * Encrypts the provided bytes using this algorithm and the supplied key.

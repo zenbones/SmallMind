@@ -43,6 +43,7 @@ import javax.crypto.spec.PBEKeySpec;
 import org.smallmind.nutsnbolts.http.Base64Codec;
 import org.smallmind.nutsnbolts.lang.StaticInitializationError;
 import org.smallmind.nutsnbolts.security.InvalidPasswordException;
+import org.smallmind.nutsnbolts.security.SecurityDefaults;
 
 /**
  * PBKDF2-based password hashing and verification engine that prepends a random salt to each stored hash.
@@ -59,13 +60,10 @@ public class PBKDF2PasswordEngine implements PasswordEngine {
   static {
 
     try {
-      SECURE_RANDOM = SecureRandom.getInstance("SHA1PRNG");
+      SECURE_RANDOM = SecurityDefaults.newSecureRandom();
     } catch (NoSuchAlgorithmException noSuchAlgorithmException) {
       throw new StaticInitializationError(noSuchAlgorithmException);
     }
-
-    // force the instance to seed itself
-    SECURE_RANDOM.nextBytes(new byte[256]);
   }
 
   /**

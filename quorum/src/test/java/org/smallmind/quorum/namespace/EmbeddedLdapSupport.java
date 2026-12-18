@@ -64,10 +64,24 @@ public final class EmbeddedLdapSupport {
   public static InMemoryDirectoryServer start ()
     throws Exception {
 
+    return start(InMemoryListenerConfig.createLDAPConfig("default", 0));
+  }
+
+  /**
+   * Starts a freshly seeded in-memory LDAP server with the given listener, for example an LDAPS listener, and returns it.
+   * Callers must {@link InMemoryDirectoryServer#shutDown(boolean)} the result when done.
+   *
+   * @param listenerConfig the listener the server should accept connections on
+   * @return a started in-memory directory server holding {@code cn=alpha} and {@code cn=beta}
+   * @throws Exception if the server cannot be configured, populated, or started
+   */
+  public static InMemoryDirectoryServer start (InMemoryListenerConfig listenerConfig)
+    throws Exception {
+
     InMemoryDirectoryServerConfig config = new InMemoryDirectoryServerConfig(BASE_DN);
 
     config.addAdditionalBindCredentials(BIND_DN, PASSWORD);
-    config.setListenerConfigs(InMemoryListenerConfig.createLDAPConfig("default", 0));
+    config.setListenerConfigs(listenerConfig);
     config.setSchema(null);
 
     InMemoryDirectoryServer server = new InMemoryDirectoryServer(config);

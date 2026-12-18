@@ -717,6 +717,45 @@ props.put(ProducerConfig.RETRIES_CONFIG, Integer.MAX_VALUE);
 Producer<Long, byte[]> producer = new KafkaProducer<>(props);
 ----
 
+==== TLS under FIPS
+
+TLS is configured entirely through the client properties you build
+yourself; `KafkaConnector` and the phalanx Kafka transports have no way
+to carry them. In a FIPS deployment (see
+xref:NUTSNBOLTS.adoc#running-under-fips[Running Under FIPS]), register
+the `BCFIPS` and `BCJSSE` providers before creating the client and set:
+
+[cols="2,3",options="header"]
+|===
+| Property | Value
+
+| `security.protocol` | `SSL`, or `SASL_SSL` when also authenticating.
+| `ssl.provider` | `BCJSSE`.
+| `ssl.keystore.type`, `ssl.truststore.type` | `BCFKS`. The JDK's default `JKS` stores cannot be read by `BCFIPS`.
+| `ssl.keystore.location`, `ssl.keystore.password`, `ssl.truststore.location`, `ssl.truststore.password` | Your `BCFKS` stores. A key store is needed only for mutual TLS.
+| `ssl.enabled.protocols` | The approved protocols, from `SecurityDefaults.getApprovedProtocols()` (`TLSv1.3,TLSv1.2` under FIPS).
+| `ssl.cipher.suites` | The approved suites, from `SecurityDefaults.getApprovedCipherSuites()`.
+|===
+
+When `sasl.mechanism` is set, choose one that the deployment's security
+policy accepts. `PLAIN` sends the password inside the TLS session and is
+only as safe as that session.
+
+[source,java]
+----
+props.put("security.protocol", "SSL");
+props.put("ssl.provider", "BCJSSE");
+props.put("ssl.truststore.type", "BCFKS");
+props.put("ssl.truststore.location", "/etc/kafka/truststore.bcfks");
+props.put("ssl.truststore.password", truststorePassword);
+props.put("ssl.enabled.protocols", String.join(",", SecurityDefaults.getApprovedProtocols()));
+props.put("ssl.cipher.suites", String.join(",", SecurityDefaults.getApprovedCipherSuites()));
+----
+
+In the non-FIPS flavor `getApprovedProtocols()` and
+`getApprovedCipherSuites()` return `null`, which means the client's own
+defaults apply; leave those two properties unset.
+
 [NOTE]
 ====
 The accessor on `KafkaConnector` is named `getBoostrapServers` (note the
@@ -1700,7 +1739,9 @@ No alternate serializer profile::
 
 No security configuration::
     `SSL`, `SASL`, and `mTLS` properties are not exposed. See
-    <<adding-security>> for the recommended escape hatch.
+    <<adding-security>> for the recommended escape hatch, including the
+    TLS properties to use under FIPS. The phalanx Kafka transports are
+    built on `KafkaConnector`, so they cannot connect to a TLS listener.
 
 No metrics export::
     The factory does not register any metrics or expose

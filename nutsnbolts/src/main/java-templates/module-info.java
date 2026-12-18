@@ -52,8 +52,8 @@ module org.smallmind.nutsnbolts {
   requires static org.apache.shiro.crypto.hash;
   requires static org.apache.shiro.lang;
   requires static org.aspectj.runtime;
-  requires static org.bouncycastle.pkix;
-  requires static org.bouncycastle.provider;
+  requires static ${bouncycastle.module.name};
+  requires static ${bouncycastle.pkix.module.name};
   requires static org.objectweb.asm;
   requires static org.objectweb.asm.util;
   requires static org.yaml.snakeyaml;

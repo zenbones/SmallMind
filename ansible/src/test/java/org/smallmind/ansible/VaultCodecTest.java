@@ -36,7 +36,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.Security;
-import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import org.smallmind.nutsnbolts.security.BouncyCastleSupport;
 import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
@@ -59,8 +59,8 @@ public class VaultCodecTest {
   @BeforeClass
   public void beforeClass () {
 
-    if (Security.getProvider(BouncyCastleProvider.PROVIDER_NAME) == null) {
-      Security.addProvider(new BouncyCastleProvider());
+    if (Security.getProvider(BouncyCastleSupport.getProviderName()) == null) {
+      Security.addProvider(BouncyCastleSupport.newProvider());
     }
   }
 

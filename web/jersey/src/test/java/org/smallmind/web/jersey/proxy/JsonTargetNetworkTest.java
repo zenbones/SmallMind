@@ -75,6 +75,8 @@ public class JsonTargetNetworkTest {
   public void beforeClass ()
     throws Exception {
 
+    TlsTestSupport.register();
+
     server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     server.createContext("/echo", this::handleEcho);
     server.createContext("/empty", this::handleEmpty);

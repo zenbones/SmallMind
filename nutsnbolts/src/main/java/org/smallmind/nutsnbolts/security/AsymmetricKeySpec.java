@@ -35,21 +35,13 @@ package org.smallmind.nutsnbolts.security;
 import java.io.IOException;
 import java.io.StringReader;
 import java.io.StringWriter;
-import java.nio.charset.StandardCharsets;
 import java.security.Key;
 import java.security.PublicKey;
 import java.security.spec.KeySpec;
 import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.spec.X509EncodedKeySpec;
-import java.util.Base64;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import org.bouncycastle.crypto.util.OpenSSHPrivateKeyUtil;
-import org.bouncycastle.crypto.util.OpenSSHPublicKeyUtil;
-import org.bouncycastle.crypto.util.PrivateKeyFactory;
-import org.bouncycastle.crypto.util.PublicKeyFactory;
-import org.bouncycastle.jcajce.spec.OpenSSHPrivateKeySpec;
-import org.bouncycastle.jcajce.spec.OpenSSHPublicKeySpec;
 import org.bouncycastle.util.io.pem.PemObject;
 import org.bouncycastle.util.io.pem.PemReader;
 import org.bouncycastle.util.io.pem.PemWriter;
@@ -63,6 +55,7 @@ public enum AsymmetricKeySpec {
   OPENSSH {
     /**
      * Serializes a public key to the OpenSSH {@code authorized_keys} single-line format, or a private key to the OpenSSH PEM block format.
+     * Throws {@link UnsupportedOperationException} in the FIPS build, which has no OpenSSH key utilities.
      *
      * @param key the public or private key to serialize
      * @return an OpenSSH-formatted key string
@@ -73,21 +66,14 @@ public enum AsymmetricKeySpec {
     public String fromKey (Key key)
       throws IOException, InappropriateKeySpecException {
 
-      if (key instanceof PublicKey) {
-
-        byte[] blob = OpenSSHPublicKeyUtil.encodePublicKey(PublicKeyFactory.createKey(key.getEncoded()));
-
-        return openSSHKeyType(blob) + " " + Base64.getEncoder().encodeToString(blob);
-      } else {
-
-        return "-----BEGIN OPENSSH PRIVATE KEY-----\n" + EncryptionUtility.convertToBlock(Base64.getEncoder().encodeToString(OpenSSHPrivateKeyUtil.encodePrivateKey(PrivateKeyFactory.createKey(key.getEncoded()))), 64) + "\n-----END OPENSSH PRIVATE KEY-----";
-      }
+      return OpenSSHKeyCodec.fromKey(key);
     }
 
     /**
      * Parses raw OpenSSH key text and returns the appropriate {@link KeySpec} for the requested key type.
      * For {@link AsymmetricKeyType#PUBLIC} keys the text may include the {@code ssh-<algo>} prefix and trailing comment.
      * For private keys the text may include or omit the OpenSSH PEM header and footer.
+     * Throws {@link UnsupportedOperationException} in the FIPS build, which has no OpenSSH key utilities.
      *
      * @param type whether to construct a public or private key spec
      * @param raw  the raw OpenSSH key text, with or without header/footer and comment
@@ -99,46 +85,7 @@ public enum AsymmetricKeySpec {
     public KeySpec constructKeySpec (AsymmetricKeyType type, String raw)
       throws IOException, InappropriateKeySpecException {
 
-      if (AsymmetricKeyType.PUBLIC.equals(type)) {
-
-        int lastSpacePos;
-
-        if (raw.startsWith("ssh-")) {
-
-          int firstSpacePos;
-
-          if ((firstSpacePos = raw.indexOf(' ')) <= 0) {
-            throw new IOException("The raw key requires a space separator after the ssh prologue");
-          } else {
-            raw = raw.substring(firstSpacePos + 1);
-          }
-        }
-
-        // remove the email address comment at the tail of the ssh key
-        if ((lastSpacePos = raw.lastIndexOf(' ')) >= 0) {
-          raw = raw.substring(0, lastSpacePos);
-        }
-
-        return new OpenSSHPublicKeySpec(Base64Codec.decode(raw));
-      } else {
-
-        Matcher prologMatcher;
-        Matcher epilogMatcher;
-        int start = 0;
-        int end;
-
-        raw = raw.strip();
-        end = raw.length();
-
-        if ((prologMatcher = OPENSSH_PROLOG_PATTERN.matcher(raw)).find()) {
-          start = prologMatcher.end();
-        }
-        if ((epilogMatcher = OPENSSH_EPILOG_PATTERN.matcher(raw)).find(start)) {
-          end = epilogMatcher.start();
-        }
-
-        return new OpenSSHPrivateKeySpec(Base64Codec.decode(raw.substring(start, end).replaceAll("\\s", "")));
-      }
+      return OpenSSHKeyCodec.constructKeySpec(type, raw);
     }
   },
   PKCS8 {
@@ -159,13 +106,7 @@ public enum AsymmetricKeySpec {
         throw new InappropriateKeySpecException(key.getAlgorithm());
       } else {
 
-        StringWriter stringWriter;
-        PemWriter pemWriter = new PemWriter(stringWriter = new StringWriter());
-
-        pemWriter.writeObject(new PemObject("PRIVATE KEY", key.getEncoded()));
-        pemWriter.flush();
-
-        return stringWriter.getBuffer().toString();
+        return writePem("PRIVATE KEY", key);
       }
     }
 
@@ -208,18 +149,14 @@ public enum AsymmetricKeySpec {
   },
   X509 {
     /**
-     * Serialization to X.509 format is not supported; always throws {@link InappropriateKeySpecException}.
-     *
-     * @param key the key (ignored)
-     * @return never returns normally
-     * @throws InappropriateKeySpecException always, because X.509 key serialization is not implemented
+     * Serializes a public key as a PEM-encoded SubjectPublicKeyInfo.
      */
     @Override
     public String fromKey (Key key)
-      throws InappropriateKeySpecException {
+      throws IOException, InappropriateKeySpecException {
 
       if (key instanceof PublicKey) {
-        throw new InappropriateKeySpecException(key.getAlgorithm());
+        return writePem("PUBLIC KEY", key);
       } else {
         throw new InappropriateKeySpecException(key.getAlgorithm());
       }
@@ -248,7 +185,7 @@ public enum AsymmetricKeySpec {
           int lineReturnPos;
 
           if ((lineReturnPos = raw.indexOf('\n')) < 0) {
-            throw new IOException("The raw key requires a line separator after the ssh prologue");
+            throw new IOException("The raw key requires a line separator after the PEM prologue");
           } else {
             raw = raw.substring(lineReturnPos + 1);
           }
@@ -258,7 +195,7 @@ public enum AsymmetricKeySpec {
           int lastLineReturnPos;
 
           if ((lastLineReturnPos = raw.lastIndexOf('\n')) < 0) {
-            throw new IOException("The raw key requires a line separator before the ssh epilogue");
+            throw new IOException("The raw key requires a line separator before the PEM epilogue");
           } else {
             raw = raw.substring(0, lastLineReturnPos);
           }
@@ -273,32 +210,17 @@ public enum AsymmetricKeySpec {
 
   private static final Pattern PKCS8_PROLOG_PATTERN = Pattern.compile("^-----BEGIN PRIVATE KEY-----\\s+");
   private static final Pattern PKCS8_EPILOG_PATTERN = Pattern.compile("\\s+-----END PRIVATE KEY-----$");
-  private static final Pattern OPENSSH_PROLOG_PATTERN = Pattern.compile("^-----BEGIN OPENSSH PRIVATE KEY-----\\s+");
-  private static final Pattern OPENSSH_EPILOG_PATTERN = Pattern.compile("\\s+-----END OPENSSH PRIVATE KEY-----$");
 
-  /**
-   * Reads the type string that opens an OpenSSH public key blob, which is also the {@code authorized_keys} prefix (e.g. {@code ssh-rsa}, {@code ssh-ed25519}, {@code ecdsa-sha2-nistp256}).
-   *
-   * @param blob the OpenSSH wire-format public key
-   * @return the key type string
-   * @throws IOException if the blob is truncated or its type length is invalid
-   */
-  private static String openSSHKeyType (byte[] blob)
+  private static String writePem (String type, Key key)
     throws IOException {
 
-    if (blob.length < 4) {
-      throw new IOException("The encoded OpenSSH public key is truncated");
-    } else {
+    StringWriter stringWriter = new StringWriter();
 
-      int length = ((blob[0] & 0xFF) << 24) | ((blob[1] & 0xFF) << 16) | ((blob[2] & 0xFF) << 8) | (blob[3] & 0xFF);
-
-      if ((length < 0) || (length > blob.length - 4)) {
-        throw new IOException("The encoded OpenSSH public key has an invalid type length");
-      } else {
-
-        return new String(blob, 4, length, StandardCharsets.US_ASCII);
-      }
+    try (PemWriter pemWriter = new PemWriter(stringWriter)) {
+      pemWriter.writeObject(new PemObject(type, key.getEncoded()));
     }
+
+    return stringWriter.toString();
   }
 
   /**

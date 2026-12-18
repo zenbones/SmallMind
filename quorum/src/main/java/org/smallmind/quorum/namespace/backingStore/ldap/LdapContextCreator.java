@@ -48,7 +48,9 @@ import org.smallmind.quorum.namespace.backingStore.NamingConnectionDetails;
  * The provider URL is constructed from the {@link NamingConnectionDetails} as
  * {@code ldap[s]://host:port/rootNamespace}. When TLS is requested the URL scheme is switched to
  * {@code ldaps} and the {@link Context#SECURITY_PROTOCOL} environment property is set to
- * {@code ssl}. Authentication uses {@code simple} security and the configured credentials.
+ * {@code ssl}. When the connection details name a socket factory class, it is passed to the provider
+ * as {@code java.naming.ldap.factory.socket}; otherwise the JVM's default socket factory is used.
+ * Authentication uses {@code simple} security and the configured credentials.
  */
 public class LdapContextCreator extends ContextCreator {
 
@@ -114,7 +116,7 @@ public class LdapContextCreator extends ContextCreator {
    * Opens and returns a new {@link InitialDirContext} connected to the configured LDAP server.
    * <p>
    * The environment is built from the {@link NamingConnectionDetails}: TLS is enabled by using
-   * the {@code ldaps} scheme and setting {@link Context#SECURITY_PROTOCOL} to {@code ssl}.
+   * the {@code ldaps} scheme and setting {@link Context#SECURITY_PROTOCOL} to {@code ssl}, plus the socket factory class from the connection details when one is named.
    * Authentication is always {@code simple} using the configured principal and credential.
    *
    * @return a new {@link DirContext} bound to the LDAP server at the configured root DN
@@ -131,6 +133,9 @@ public class LdapContextCreator extends ContextCreator {
     env.put(Context.PROVIDER_URL, "ldap" + (getConnectionDetails().useTLS() ? "s" : "") + "://" + getConnectionDetails().getHost() + ":" + getConnectionDetails().getPort() + "/" + getConnectionDetails().getRootNamespace());
     if (getConnectionDetails().useTLS()) {
       env.put(Context.SECURITY_PROTOCOL, "ssl");
+      if (getConnectionDetails().getSocketFactoryClassName() != null) {
+        env.put("java.naming.ldap.factory.socket", getConnectionDetails().getSocketFactoryClassName());
+      }
     }
     env.put(Context.SECURITY_AUTHENTICATION, "simple");
     env.put(Context.SECURITY_PRINCIPAL, getConnectionDetails().getUserName());

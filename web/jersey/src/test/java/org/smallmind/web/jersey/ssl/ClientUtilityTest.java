@@ -32,9 +32,13 @@
  */
 package org.smallmind.web.jersey.ssl;
 
+import java.security.Security;
 import jakarta.ws.rs.client.Client;
 import jakarta.ws.rs.client.ClientBuilder;
+import org.smallmind.nutsnbolts.security.BouncyCastleSupport;
+import org.smallmind.nutsnbolts.security.SecurityDefaults;
 import org.testng.Assert;
+import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
 
 /**
@@ -43,6 +47,19 @@ import org.testng.annotations.Test;
  */
 @Test(groups = "unit")
 public class ClientUtilityTest {
+
+  @BeforeClass
+  public void registerProviders () {
+
+    if (SecurityDefaults.getJsseProviderName() != null) {
+      if (Security.getProvider(BouncyCastleSupport.getProviderName()) == null) {
+        Security.insertProviderAt(BouncyCastleSupport.newProvider(), 1);
+      }
+      if (Security.getProvider(SecurityDefaults.getJsseProviderName()) == null) {
+        Security.insertProviderAt(BouncyCastleSupport.newJsseProvider(), 2);
+      }
+    }
+  }
 
   public void testClientBuilderIsConfigured ()
     throws Exception {
@@ -53,6 +70,18 @@ public class ClientUtilityTest {
 
     try (Client client = clientBuilder.build()) {
       Assert.assertNotNull(client);
+    }
+  }
+
+  public void testSslContextComesFromFlavorJsseProvider ()
+    throws Exception {
+
+    try (Client client = ClientUtility.clientBuilder().build()) {
+      if (SecurityDefaults.getJsseProviderName() == null) {
+        Assert.assertNotEquals(client.getSslContext().getProvider().getName(), "BCJSSE");
+      } else {
+        Assert.assertEquals(client.getSslContext().getProvider().getName(), SecurityDefaults.getJsseProviderName());
+      }
     }
   }
 }

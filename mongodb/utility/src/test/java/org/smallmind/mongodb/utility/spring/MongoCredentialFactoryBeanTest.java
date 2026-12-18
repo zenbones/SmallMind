@@ -32,6 +32,7 @@
  */
 package org.smallmind.mongodb.utility.spring;
 
+import com.mongodb.AuthenticationMechanism;
 import com.mongodb.MongoCredential;
 import org.testng.Assert;
 import org.testng.annotations.Test;
@@ -65,6 +66,47 @@ public class MongoCredentialFactoryBeanTest {
     Assert.assertEquals(credential.getUserName(), "app-service");
     Assert.assertEquals(credential.getSource(), "admin");
     Assert.assertEquals(credential.getPassword(), "hunter2".toCharArray());
+  }
+
+  public void testScramSha256MechanismBuildsScramSha256Credential () {
+
+    MongoCredentialFactoryBean bean = new MongoCredentialFactoryBean();
+
+    bean.setUser("app-service");
+    bean.setPassword("hunter2");
+    bean.setSource("admin");
+    bean.setMechanism(AuthenticationMechanism.SCRAM_SHA_256);
+    bean.afterPropertiesSet();
+
+    Assert.assertEquals(bean.getObject().getMechanism(), "SCRAM-SHA-256");
+    Assert.assertEquals(bean.getObject().getUserName(), "app-service");
+    Assert.assertEquals(bean.getObject().getSource(), "admin");
+    Assert.assertEquals(bean.getObject().getPassword(), "hunter2".toCharArray());
+  }
+
+  public void testNullMechanismFallsBackToScramSha1 () {
+
+    MongoCredentialFactoryBean bean = new MongoCredentialFactoryBean();
+
+    bean.setUser("app-service");
+    bean.setPassword("hunter2");
+    bean.setSource("admin");
+    bean.setMechanism(null);
+    bean.afterPropertiesSet();
+
+    Assert.assertEquals(bean.getObject().getMechanism(), "SCRAM-SHA-1");
+  }
+
+  @Test(expectedExceptions = IllegalArgumentException.class)
+  public void testNonScramMechanismIsRejected () {
+
+    MongoCredentialFactoryBean bean = new MongoCredentialFactoryBean();
+
+    bean.setUser("app-service");
+    bean.setPassword("hunter2");
+    bean.setSource("$external");
+    bean.setMechanism(AuthenticationMechanism.MONGODB_X509);
+    bean.afterPropertiesSet();
   }
 
   public void testGetObjectBeforeAfterPropertiesSetReturnsNull () {

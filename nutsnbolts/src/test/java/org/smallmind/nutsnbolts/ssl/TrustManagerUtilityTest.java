@@ -37,7 +37,6 @@ import java.io.InputStream;
 import java.math.BigInteger;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
-import java.security.Security;
 import java.security.cert.X509Certificate;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -47,7 +46,6 @@ import javax.security.auth.x500.X500Principal;
 import org.bouncycastle.cert.X509v3CertificateBuilder;
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter;
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
-import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.operator.ContentSigner;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.smallmind.nutsnbolts.resource.Resource;
@@ -58,6 +56,12 @@ import org.testng.annotations.Test;
 
 @Test(groups = "integration")
 public class TrustManagerUtilityTest {
+
+  @BeforeClass
+  public void registerProviders () {
+
+    JsseTestSupport.register();
+  }
 
   private static byte[] generateSelfSignedCertificateBytes ()
     throws Exception {
@@ -80,14 +84,6 @@ public class TrustManagerUtilityTest {
     X509Certificate certificate = new JcaX509CertificateConverter().getCertificate(certificateBuilder.build(signer));
 
     return certificate.getEncoded();
-  }
-
-  @BeforeClass
-  public void registerBouncyCastleProvider () {
-
-    if (Security.getProvider("BC") == null) {
-      Security.addProvider(new BouncyCastleProvider());
-    }
   }
 
   public void testLoadProducesTrustManagersFromInMemoryCertificate ()

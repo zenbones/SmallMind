@@ -505,6 +505,41 @@ RabbitMQConnector connector = new RabbitMQConnector(
 );
 ----
 
+[[phalanx-rabbitmq-tls]]
+==== TLS
+
+TLS is configured on the `ConnectionFactory` before it is handed over, and
+the broker address must be the broker's TLS (AMQPS) port, `5671` by
+default. Under FIPS, register the `BCFIPS` and `BCJSSE` providers first
+(see xref:NUTSNBOLTS.adoc#running-under-fips[Running Under FIPS]) and
+supply a context built from `SecurityDefaults`:
+
+[source,java]
+----
+KeyStore trustStore = SecurityDefaults.newTrustStore();
+TrustManagerFactory trustManagers = SecurityDefaults.newTrustManagerFactory();
+SSLContext context = SecurityDefaults.newSSLContext("TLS");
+
+try (InputStream in = Files.newInputStream(Paths.get("/etc/rabbitmq/truststore.bcfks"))) {
+  trustStore.load(in, trustStorePassword);
+}
+trustManagers.init(trustStore);
+context.init(null, trustManagers.getTrustManagers(), SecurityDefaults.newSecureRandom());
+
+ConnectionFactory factory = new ConnectionFactory();
+factory.useSslProtocol(context);
+factory.enableHostnameVerification();
+
+RabbitMQConnector connector = new RabbitMQConnector(factory, new Address("broker.example.com", 5671));
+----
+
+Pass a key manager array instead of `null` to `context.init` for mutual TLS.
+`enableHostnameVerification()` makes the client check the broker's
+certificate against the host name in the `Address`. Restricting protocols
+and cipher suites to the approved lists in `SecurityDefaults` is not done
+by the connector; apply it on the broker side or through the
+`ConnectionFactory`'s socket configuration.
+
 The connector also carries the retry tuning that the connection manager
 applies while recovering. Each of these is defaulted; set them only where
 the deployment calls for something else.
@@ -633,7 +668,15 @@ than the one bound on the refreshing thread fails the refresh with
 === Kafka
 
 `org.smallmind.phalanx.wire.transport.kafka`. There is no `Properties`-
-based configuration surface; brokers are passed as `KafkaServer` instances,
+based configuration surface, and that includes security: the Kafka
+transports connect to the brokers in plaintext and cannot be pointed at a
+TLS or SASL listener. A deployment that requires TLS needs the RabbitMQ
+transport (see <<phalanx-rabbitmq-tls,TLS>>) or a change to
+`KafkaConnector` that accepts the client's security properties; the
+properties a Kafka client uses are listed in
+xref:KAFKA.adoc#adding-security[Layering SASL / SSL on top].
+
+Brokers are passed as `KafkaServer` instances,
 the producer and consumer settings a deployment may choose are passed as a
 `KafkaProducerConfiguration` and a `KafkaConsumerConfiguration`, and
 `KafkaConnector` handles producer, consumer, and startup-check mechanics.

@@ -103,7 +103,8 @@ public class CertificateUtility {
     certificateBuilder.addExtension(Extension.keyUsage, true, new KeyUsage(KeyUsage.digitalSignature + KeyUsage.keyEncipherment));
     certificateBuilder.addExtension(Extension.extendedKeyUsage, false, new ExtendedKeyUsage(new KeyPurposeId[] {KeyPurposeId.id_kp_serverAuth, KeyPurposeId.id_kp_clientAuth}));
 
-    X509Certificate certificate = new JcaX509CertificateConverter().setProvider("BC").getCertificate(certificateBuilder.build(new JcaContentSignerBuilder(asymmetricSigningAlgorithm.getAlgorithmName()).build(keyPair.getPrivate())));
+    String providerName = SecurityProvider.BOUNCY_CASTLE.getProviderName();
+    X509Certificate certificate = new JcaX509CertificateConverter().setProvider(providerName).getCertificate(certificateBuilder.build(new JcaContentSignerBuilder(asymmetricSigningAlgorithm.getAlgorithmName()).setProvider(providerName).build(keyPair.getPrivate())));
 
     try (StringWriter certificateWriter = new StringWriter()) {
       try (PemWriter pemWriter = new PemWriter(certificateWriter)) {

@@ -32,56 +32,25 @@
  */
 package org.smallmind.nutsnbolts.security;
 
-import java.io.ByteArrayOutputStream;
-import java.io.PrintStream;
-import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.interfaces.ECPublicKey;
+import java.security.spec.PKCS8EncodedKeySpec;
+import java.security.spec.X509EncodedKeySpec;
 import org.testng.Assert;
 import org.testng.annotations.Test;
 
 @Test(groups = "unit")
 public class AsymmetricKeyGeneratorTest {
 
-  public void testMainEmitsOpenSSHPublicKeyAndPKCS8PrivateKeyForRSA ()
+  public void testKeyFormats ()
     throws Exception {
 
-    PrintStream originalOut = System.out;
-    ByteArrayOutputStream capture = new ByteArrayOutputStream();
+    KeyPair pair = EncryptionUtility.generateKeyPair(AsymmetricAlgorithm.EC, 256);
+    String publicKey = AsymmetricKeySpec.X509.fromKey(pair.getPublic());
+    String privateKey = AsymmetricKeySpec.PKCS8.fromKey(pair.getPrivate());
 
-    System.setOut(new PrintStream(capture, true, StandardCharsets.UTF_8));
-    try {
-      AsymmetricKeyGenerator.main("RSA");
-    } finally {
-      System.setOut(originalOut);
-    }
-
-    String output = capture.toString(StandardCharsets.UTF_8);
-
-    Assert.assertTrue(output.startsWith("ssh-rsa "), "Expected OpenSSH public key prefix; got: " + output.substring(0, Math.min(80, output.length())));
-    Assert.assertTrue(output.contains("-----BEGIN PRIVATE KEY-----"), "Expected PKCS8 PEM block");
-    Assert.assertTrue(output.contains("-----END PRIVATE KEY-----"));
-  }
-
-  public void testOpenSSHPublicKeyPrefixMatchesKeyTypeForEC ()
-    throws Exception {
-
-    String line = AsymmetricKeySpec.OPENSSH.fromKey(EncryptionUtility.generateKeyPair(AsymmetricAlgorithm.EC).getPublic());
-
-    Assert.assertTrue(line.startsWith("ecdsa-sha2-nistp384 "), "Expected ECDSA prefix; got: " + line.substring(0, Math.min(40, line.length())));
-  }
-
-  public void testOpenSSHPublicKeyPrefixMatchesKeyTypeForEd25519 ()
-    throws Exception {
-
-    String line = AsymmetricKeySpec.OPENSSH.fromKey(EncryptionUtility.generateKeyPair(AsymmetricAlgorithm.ED25519).getPublic());
-
-    Assert.assertTrue(line.startsWith("ssh-ed25519 "), "Expected Ed25519 prefix; got: " + line.substring(0, Math.min(40, line.length())));
-  }
-
-  public void testExplicitKeySizeSelectsEllipticCurve ()
-    throws Exception {
-
-    String line = AsymmetricKeySpec.OPENSSH.fromKey(EncryptionUtility.generateKeyPair(AsymmetricAlgorithm.EC, 256).getPublic());
-
-    Assert.assertTrue(line.startsWith("ecdsa-sha2-nistp256 "), "Expected P-256 prefix; got: " + line.substring(0, Math.min(40, line.length())));
+    Assert.assertEquals(((ECPublicKey)pair.getPublic()).getParams().getCurve().getField().getFieldSize(), 256);
+    Assert.assertEquals(((X509EncodedKeySpec)AsymmetricKeySpec.X509.constructKeySpec(AsymmetricKeyType.PUBLIC, publicKey)).getEncoded(), pair.getPublic().getEncoded());
+    Assert.assertEquals(((PKCS8EncodedKeySpec)AsymmetricKeySpec.PKCS8.constructKeySpec(AsymmetricKeyType.PRIVATE, privateKey)).getEncoded(), pair.getPrivate().getEncoded());
   }
 }

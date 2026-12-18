@@ -9,34 +9,65 @@
     <property name="applicationName" value="Epicenter"/>
   </bean>
 
-  <bean id="securityProviders" class="org.smallmind.nutsnbolts.security.SecurityProviderInitializingBean" depends-on="perApplicationContext">
-    <property name="providers">
-      <list>
-        <bean class="org.bouncycastle.jce.provider.BouncyCastleProvider"/>
-      </list>
-    </property>
-  </bean>
+  <beans profile="!fips">
+    <bean id="securityProviders" class="org.smallmind.nutsnbolts.security.SecurityProviderInitializingBean" depends-on="perApplicationContext">
+      <property name="insertFirst" value="true"/>
+      <property name="providers">
+        <list>
+          <bean class="org.bouncycastle.jce.provider.BouncyCastleProvider"/>
+        </list>
+      </property>
+    </bean>
 
-  <bean id="systemProperties" class="org.smallmind.nutsnbolts.spring.SystemPropertyInitializingBean" depends-on="securityProviders">
-    <property name="order" value="1"/>
-    <property name="debugKeys" value="*"/>
-    <property name="propertyMap">
-      <map>
-      </map>
-    </property>
-  </bean>
+    <bean id="securityProviderAssertion" class="org.smallmind.nutsnbolts.security.SecurityProviderAssertion" depends-on="securityProviders">
+      <property name="providerName" value="BC"/>
+      <property name="requireFirst" value="true"/>
+    </bean>
+  </beans>
+  <beans profile="fips">
+    <bean id="bouncyCastleFipsProvider" class="org.bouncycastle.jcajce.provider.BouncyCastleFipsProvider"/>
 
-  <bean id="allProperties" class="org.smallmind.nutsnbolts.spring.PropertyPlaceholderConfigurer">
-    <property name="order" value="3"/>
-    <property name="ignoreResourceNotFound" value="true"/>
-    <property name="ignoreUnresolvableProperties" value="false"/>
-    <property name="systemPropertyMode" value="OVERRIDE"/>
-    <property name="searchSystemEnvironment" value="true"/>
-    <property name="locations">
-      <list>
-        <value>classpath:org/smallmind/testbench/foundation/global.yaml</value>
-        <value>file:${user.home}/.m2/local.yaml</value>
-      </list>
-    </property>
-  </bean>
+    <bean id="securityProviders" class="org.smallmind.nutsnbolts.security.SecurityProviderInitializingBean" depends-on="perApplicationContext">
+      <property name="insertFirst" value="true"/>
+      <property name="providers">
+        <list>
+          <ref bean="bouncyCastleFipsProvider"/>
+          <bean class="org.bouncycastle.jsse.provider.BouncyCastleJsseProvider">
+            <constructor-arg type="boolean" value="true"/>
+            <constructor-arg type="java.security.Provider" ref="bouncyCastleFipsProvider"/>
+          </bean>
+        </list>
+      </property>
+    </bean>
+
+    <bean id="securityProviderAssertion" class="org.smallmind.nutsnbolts.security.SecurityProviderAssertion" depends-on="securityProviders">
+      <property name="providerName" value="BCFIPS"/>
+      <property name="requireFirst" value="true"/>
+    </bean>
+  </beans>
+
+  <beans>
+    <bean id="systemProperties" class="org.smallmind.nutsnbolts.spring.SystemPropertyInitializingBean" depends-on="securityProviders,securityProviderAssertion">
+      <property name="order" value="1"/>
+      <property name="debugKeys" value="*"/>
+      <property name="propertyMap">
+        <map>
+        </map>
+      </property>
+    </bean>
+
+    <bean id="allProperties" class="org.smallmind.nutsnbolts.spring.PropertyPlaceholderConfigurer">
+      <property name="order" value="3"/>
+      <property name="ignoreResourceNotFound" value="true"/>
+      <property name="ignoreUnresolvableProperties" value="false"/>
+      <property name="systemPropertyMode" value="OVERRIDE"/>
+      <property name="searchSystemEnvironment" value="true"/>
+      <property name="locations">
+        <list>
+          <value>classpath:org/smallmind/testbench/foundation/global.yaml</value>
+          <value>file:${user.home}/.m2/local.yaml</value>
+        </list>
+      </property>
+    </bean>
+  </beans>
 </beans>

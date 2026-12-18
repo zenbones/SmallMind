@@ -48,6 +48,36 @@ public class SSLInfoTest {
     Assert.assertFalse(sslInfo.isProxyMode());
     Assert.assertNull(sslInfo.getKeySecureStore());
     Assert.assertNull(sslInfo.getTrustSecureStore());
+    Assert.assertNull(sslInfo.getKeyStoreType());
+    Assert.assertNull(sslInfo.getKeyStoreProvider());
+    Assert.assertNull(sslInfo.getTrustStoreType());
+    Assert.assertNull(sslInfo.getTrustStoreProvider());
+    Assert.assertNull(sslInfo.getSslProvider());
+    Assert.assertNull(sslInfo.getIncludeProtocols());
+    Assert.assertNull(sslInfo.getIncludeCipherSuites());
+  }
+
+  public void testProviderSettingsRoundTrip () {
+
+    SSLInfo sslInfo = new SSLInfo();
+    String[] protocols = {"TLSv1.2"};
+    String[] cipherSuites = {"TLS_AES_256_GCM_SHA384"};
+
+    sslInfo.setKeyStoreType("BCFKS");
+    sslInfo.setKeyStoreProvider("BCFIPS");
+    sslInfo.setTrustStoreType("BCFKS");
+    sslInfo.setTrustStoreProvider("BCFIPS");
+    sslInfo.setSslProvider("BCJSSE");
+    sslInfo.setIncludeProtocols(protocols);
+    sslInfo.setIncludeCipherSuites(cipherSuites);
+
+    Assert.assertEquals(sslInfo.getKeyStoreType(), "BCFKS");
+    Assert.assertEquals(sslInfo.getKeyStoreProvider(), "BCFIPS");
+    Assert.assertEquals(sslInfo.getTrustStoreType(), "BCFKS");
+    Assert.assertEquals(sslInfo.getTrustStoreProvider(), "BCFIPS");
+    Assert.assertEquals(sslInfo.getSslProvider(), "BCJSSE");
+    Assert.assertSame(sslInfo.getIncludeProtocols(), protocols);
+    Assert.assertSame(sslInfo.getIncludeCipherSuites(), cipherSuites);
   }
 
   public void testAccessorRoundTrip () {

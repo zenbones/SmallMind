@@ -34,10 +34,11 @@ package org.smallmind.ansible;
 
 import java.security.InvalidAlgorithmParameterException;
 import java.security.InvalidKeyException;
+import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.security.spec.InvalidKeySpecException;
 import java.util.Arrays;
-import java.util.concurrent.ThreadLocalRandom;
 import javax.crypto.BadPaddingException;
 import javax.crypto.IllegalBlockSizeException;
 import javax.crypto.Mac;
@@ -70,7 +71,8 @@ import org.smallmind.nutsnbolts.security.EncryptionUtility;
  */
 public class VaultTumbler {
 
-  private static final String AES_ALGORITHM = "AES/CTR/PKCS7Padding";
+  private static final String AES_ALGORITHM = "AES/CTR/NoPadding";
+  private static final int BLOCK_SIZE = 16;
 
   private final Mac mac;
   private final SecretKeySpec aesKey;
@@ -80,7 +82,7 @@ public class VaultTumbler {
   /**
    * Constructs a tumbler for encryption, generating a fresh random salt.
    *
-   * <p>The salt is produced by {@link ThreadLocalRandom} and is 32 bytes long.
+   * <p>The salt is produced by {@link SecureRandom} and is 32 bytes long.
    *
    * @param password vault password; converted to a {@code char[]} for {@link PBEKeySpec}
    * @throws VaultCodecException if the JCA provider does not support PBKDF2WithHmacSHA256
@@ -143,7 +145,7 @@ public class VaultTumbler {
 
     byte[] salt = new byte[32];
 
-    ThreadLocalRandom.current().nextBytes(salt);
+    new SecureRandom().nextBytes(salt);
 
     return salt;
   }
@@ -162,7 +164,12 @@ public class VaultTumbler {
 
     try {
 
-      byte[] encrypted = EncryptionUtility.encrypt(aesKey, AES_ALGORITHM, original, new IvParameterSpec(iv));
+      int padding = BLOCK_SIZE - (original.length % BLOCK_SIZE);
+      byte[] padded = Arrays.copyOf(original, original.length + padding);
+
+      Arrays.fill(padded, original.length, padded.length, (byte)padding);
+
+      byte[] encrypted = EncryptionUtility.encrypt(aesKey, AES_ALGORITHM, padded, new IvParameterSpec(iv));
 
       return new VaultCake(salt, mac.doFinal(encrypted), encrypted);
     } catch (NoSuchAlgorithmException | InvalidAlgorithmParameterException | NoSuchPaddingException | InvalidKeyException | IllegalBlockSizeException | BadPaddingException exception) {
@@ -174,7 +181,7 @@ public class VaultTumbler {
    * Verifies the HMAC and, if valid, decrypts the ciphertext.
    *
    * <p>The HMAC computed from the derived HMAC key and {@code encrypted} is compared against
-   * {@code hmac} using {@link Arrays#equals}.  A mismatch indicates a wrong password (since the
+   * {@code hmac} using {@link MessageDigest#isEqual}.  A mismatch indicates a wrong password (since the
    * HMAC key is derived from the password) and raises {@link VaultPasswordException}.
    *
    * @param hmac      the 32-byte HMAC-SHA256 tag stored in the vault file
@@ -188,12 +195,26 @@ public class VaultTumbler {
   public byte[] decrypt (byte[] hmac, byte[] encrypted)
     throws VaultCodecException {
 
-    if (!Arrays.equals(hmac, mac.doFinal(encrypted))) {
+    if (!MessageDigest.isEqual(mac.doFinal(encrypted), hmac)) {
       throw new VaultPasswordException("Wrong password");
+    } else if ((encrypted.length == 0) || (encrypted.length % BLOCK_SIZE != 0)) {
+      throw new VaultCodecException("Invalid vault ciphertext length");
     } else {
       try {
 
-        return EncryptionUtility.decrypt(aesKey, AES_ALGORITHM, encrypted, new IvParameterSpec(iv));
+        byte[] padded = EncryptionUtility.decrypt(aesKey, AES_ALGORITHM, encrypted, new IvParameterSpec(iv));
+        int padding = Byte.toUnsignedInt(padded[padded.length - 1]);
+
+        if ((padding == 0) || (padding > BLOCK_SIZE)) {
+          throw new VaultCodecException("Invalid vault PKCS7 padding");
+        }
+        for (int index = padded.length - padding; index < padded.length; index++) {
+          if (padded[index] != padding) {
+            throw new VaultCodecException("Invalid vault PKCS7 padding");
+          }
+        }
+
+        return Arrays.copyOf(padded, padded.length - padding);
       } catch (NoSuchAlgorithmException | InvalidAlgorithmParameterException | NoSuchPaddingException | InvalidKeyException | IllegalBlockSizeException | BadPaddingException exception) {
         throw new VaultCodecException(exception);
       }

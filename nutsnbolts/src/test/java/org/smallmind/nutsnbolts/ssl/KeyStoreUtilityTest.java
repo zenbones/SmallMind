@@ -40,6 +40,7 @@ import java.nio.file.Path;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
 import java.security.KeyStore;
+import java.security.Security;
 import java.security.cert.X509Certificate;
 import java.util.Date;
 import javax.security.auth.x500.X500Principal;
@@ -49,11 +50,22 @@ import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder;
 import org.bouncycastle.operator.ContentSigner;
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 import org.smallmind.nutsnbolts.resource.Resource;
+import org.smallmind.nutsnbolts.security.BouncyCastleSupport;
+import org.smallmind.nutsnbolts.security.SecurityDefaults;
 import org.testng.Assert;
+import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
 
 @Test(groups = "unit")
 public class KeyStoreUtilityTest {
+
+  @BeforeClass
+  public void registerBouncyCastleProvider () {
+
+    if (Security.getProvider(BouncyCastleSupport.getProviderName()) == null) {
+      Security.addProvider(BouncyCastleSupport.newProvider());
+    }
+  }
 
   private static X509Certificate selfSign (KeyPair keyPair)
     throws Exception {
@@ -85,15 +97,15 @@ public class KeyStoreUtilityTest {
       Resource keyResource = new BytesResource(keyPair.getPrivate().getEncoded());
       Resource certResource = new BytesResource(certificate.getEncoded());
 
-      KeyStoreInfo info = KeyStoreUtility.construct("teststore.jks", "alias", "secret", keyResource, certResource);
+      KeyStoreInfo info = KeyStoreUtility.construct("teststore" + SecurityDefaults.getKeyStoreFileSuffix(), "alias", "secret", keyResource, certResource);
 
-      Assert.assertEquals(info.getKeystoreName(), "teststore.jks");
+      Assert.assertEquals(info.getKeystoreName(), "teststore" + SecurityDefaults.getKeyStoreFileSuffix());
       Assert.assertEquals(info.getKeystoreAlias(), "alias");
       Assert.assertEquals(info.getKeystorePassword(), "secret");
       Assert.assertNotNull(info.getKeystorePath());
       Assert.assertTrue(Files.exists(info.getKeystorePath()));
 
-      KeyStore loaded = KeyStore.getInstance("JKS");
+      KeyStore loaded = KeyStore.getInstance(SecurityDefaults.getKeyStoreType());
       try (InputStream in = Files.newInputStream(info.getKeystorePath())) {
         loaded.load(in, "secret".toCharArray());
       }
@@ -119,7 +131,7 @@ public class KeyStoreUtilityTest {
     }
   }
 
-  public void testConstructAppendsJksExtensionWhenMissing ()
+  public void testConstructAppendsKeyStoreSuffixWhenMissing ()
     throws Exception {
 
     Path tempHome = Files.createTempDirectory("kstest-");
@@ -137,7 +149,7 @@ public class KeyStoreUtilityTest {
 
       KeyStoreInfo info = KeyStoreUtility.construct("teststore", "alias", "secret", keyResource, certResource);
 
-      Assert.assertEquals(info.getKeystoreName(), "teststore.jks");
+      Assert.assertEquals(info.getKeystoreName(), "teststore" + SecurityDefaults.getKeyStoreFileSuffix());
     } finally {
       if (previousHome == null) {
         System.clearProperty("user.home");
@@ -174,7 +186,7 @@ public class KeyStoreUtilityTest {
 
       KeyStoreInfo info = KeyStoreUtility.construct(null, null, null, keyResource, certResource);
 
-      Assert.assertEquals(info.getKeystoreName(), "keystore.jks");
+      Assert.assertEquals(info.getKeystoreName(), "keystore" + SecurityDefaults.getKeyStoreFileSuffix());
       Assert.assertEquals(info.getKeystoreAlias(), "mykeystore");
       Assert.assertEquals(info.getKeystorePassword(), "changeit");
     } finally {

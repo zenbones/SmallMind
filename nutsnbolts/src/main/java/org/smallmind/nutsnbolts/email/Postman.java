@@ -38,6 +38,7 @@ import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.HashMap;
+import javax.net.ssl.SSLSocketFactory;
 import jakarta.activation.DataHandler;
 import jakarta.activation.DataSource;
 import jakarta.mail.Address;
@@ -116,7 +117,24 @@ public class Postman {
    */
   public Postman (String host, int port, Authentication authentication, boolean secure) {
 
-    session = (!secure) ? Protocol.SMTP.getSession(host, port, authentication) : Protocol.SMTPS.getSession(host, port, authentication);
+    this(host, port, authentication, secure, null, null, null);
+  }
+
+  /**
+   * Creates a postman configured for SMTP or SMTPS with optional authentication and explicit TLS settings.
+   * The TLS arguments apply only when {@code secure} is {@code true}, and each {@code null} argument leaves Jakarta Mail's default in effect, see {@link Protocol#getSession(String, int, Authentication, SSLSocketFactory, String[], String[])}.
+   *
+   * @param host             SMTP server host name or IP address
+   * @param port             SMTP server port
+   * @param authentication   authentication strategy and credentials for the server
+   * @param secure           {@code true} to use SMTPS (STARTTLS); {@code false} for plain SMTP
+   * @param sslSocketFactory the socket factory used to establish TLS, or {@code null} for the default
+   * @param sslProtocols     the TLS protocol names to enable, or {@code null} for the JVM default
+   * @param sslCipherSuites  the cipher suite names to enable, or {@code null} for the JVM default
+   */
+  public Postman (String host, int port, Authentication authentication, boolean secure, SSLSocketFactory sslSocketFactory, String[] sslProtocols, String[] sslCipherSuites) {
+
+    session = (!secure) ? Protocol.SMTP.getSession(host, port, authentication) : Protocol.SMTPS.getSession(host, port, authentication, sslSocketFactory, sslProtocols, sslCipherSuites);
     freemarkerConf = new Configuration(Configuration.DEFAULT_INCOMPATIBLE_IMPROVEMENTS);
     freemarkerConf.setTagSyntax(freemarker.template.Configuration.SQUARE_BRACKET_TAG_SYNTAX);
   }

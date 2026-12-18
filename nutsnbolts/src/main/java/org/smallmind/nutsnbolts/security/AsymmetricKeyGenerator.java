@@ -42,8 +42,9 @@ import java.security.NoSuchAlgorithmException;
 public class AsymmetricKeyGenerator {
 
   /**
-   * Generates a key pair for the named algorithm and writes the public key in OpenSSH format and the
-   * private key in PKCS8 PEM format to standard output.
+   * Generates a key pair for the named algorithm and writes the public key and the private key in PKCS8 PEM format to standard output.
+   * The public key is written as a single-line OpenSSH key (e.g., {@code ssh-rsa AAAA...}) in the non-FIPS build,
+   * and as an X.509 PEM block in the FIPS build, which has no OpenSSH key support.
    *
    * @param args a single-element array whose first element is the {@link AsymmetricAlgorithm} name (e.g., {@code RSA})
    * @throws IOException                   if key encoding fails
@@ -55,7 +56,7 @@ public class AsymmetricKeyGenerator {
 
     KeyPair keyPair = EncryptionUtility.generateKeyPair(AsymmetricAlgorithm.valueOf(args[0].toUpperCase()));
 
-    System.out.println(AsymmetricKeySpec.OPENSSH.fromKey(keyPair.getPublic()));
+    System.out.println(OpenSSHKeyCodec.publicKeySpec().fromKey(keyPair.getPublic()));
     System.out.println(AsymmetricKeySpec.PKCS8.fromKey(keyPair.getPrivate()));
   }
 }

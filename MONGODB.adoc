@@ -95,7 +95,8 @@ List<Order> open = throng.find(Order.class,
 * **`mongodb-utility`** turns Spring XML into a `MongoClient`:
 ** models the cluster as `ServerAddress[]` produced by a pattern/spread
    pair (`mongo#.internal:27017` + `1-3`);
-** builds a single `MongoCredential` for SCRAM-SHA-1 authentication;
+** builds a single `MongoCredential` for SCRAM authentication, SCRAM-SHA-1 by default
+   and SCRAM-SHA-256 when the `mechanism` property asks for it;
 ** assembles a `MongoClientSettings` from 20+ nullable properties,
    applying each non-null value to the correct sub-builder and leaving
    the driver's defaults where nothing is set;
@@ -298,9 +299,9 @@ Optional dependencies:
 
 * A MongoDB cluster reachable from the application. The `utility`
   module builds settings for plain TCP, SSL (with an optional
-  `certResource`), and SCRAM-SHA-1 authentication. Other
-  authentication mechanisms must be plugged into a caller-supplied
-  `MongoCredential`.
+  `certResource`), and SCRAM authentication (SCRAM-SHA-1 by default,
+  SCRAM-SHA-256 through `mechanism`). Other authentication mechanisms
+  must be plugged into a caller-supplied `MongoCredential`.
 * Java reflection access to the `@Entity` / `@Embedded` classes'
   private fields and no-arg constructors. Throng reads and writes
   fields through `FieldUtility.getFieldAccessors`, with method handles
@@ -407,6 +408,10 @@ instantiate a `ThrongClient` over it, and call typed CRUD.
 <4> Authentication database. For SCRAM users defined in `admin`, use
     `admin`; for users defined in the application database, use the
     database name.
+    `MongoCredentialFactoryBean` also takes an optional `mechanism`
+    property, `SCRAM_SHA_1` (the default) or `SCRAM_SHA_256`. SCRAM-SHA-256
+    needs MongoDB 4.0 or later and a user created with that mechanism.
+    Any other value fails at startup with an `IllegalArgumentException`.
 <5> An enum literal — `ZERO`, `ONE`, `TWO`, `THREE`, or `MAJORITY`.
     `withJournal(true)` is applied only for journable levels
     (everything except `ZERO`).
@@ -568,14 +573,17 @@ portion.
 
 === `MongoCredentialFactoryBean`
 
-Spring `FactoryBean<MongoCredential>`. Produces a single
-`MongoCredential` via
-`MongoCredential.createScramSha1Credential(user, source, password.toCharArray())`.
-Every property is required; there are no defaults.
+Spring `FactoryBean<MongoCredential>`. Produces a single SCRAM
+`MongoCredential` from `user`, `source` and `password`, all required.
+The optional `mechanism` property selects `SCRAM_SHA_1` or `SCRAM_SHA_256`
+(the `com.mongodb.AuthenticationMechanism` constants). It defaults to
+`SCRAM_SHA_1`, and `null` also means SCRAM-SHA-1. SCRAM-SHA-256 needs
+MongoDB 4.0 or later and a user created with that mechanism. Any other
+mechanism fails at startup with an `IllegalArgumentException`.
 
-For authentication mechanisms other than SCRAM-SHA-1 (SCRAM-SHA-256,
-X.509, Kerberos, AWS IAM), construct the `MongoCredential` directly
-and inject it into `MongoClientSettingsFactoryBean.setMongoCredential`.
+For other authentication mechanisms (X.509, Kerberos, AWS IAM),
+construct the `MongoCredential` directly and inject it into
+`MongoClientSettingsFactoryBean.setMongoCredential`.
 
 === `MongoWriteConcern`
 
@@ -600,9 +608,15 @@ Behavior worth knowing:
 
 * *SSL context* — if `certResource` is set, the factory loads a trust
   store via
-  `org.smallmind.nutsnbolts.security.TrustManagerUtility.load()` and
+  `org.smallmind.nutsnbolts.ssl.TrustManagerUtility.load()` and
   installs an `SSLContext` initialized with that trust manager. If
-  `certResource` is null, the default JSSE trust store is used.
+  `certResource` is null, the default JSSE trust store is used. In the
+  FIPS flavor the context comes from the `BCJSSE` provider, which the
+  application must register first (see
+  xref:NUTSNBOLTS.adoc#running-under-fips[Running Under FIPS]). Without a
+  `certResource`, the default trust store must be a `BCFKS` store named by
+  the `javax.net.ssl.trustStore*` system properties, because the JDK's default
+  `cacerts` is a JKS file that `BCFIPS` cannot read.
 * *SSL enabled* — controlled independently by `sslEnabled`. SSL is
   only applied when the flag is `true`; the trust material is loaded
   whenever `certResource` is set, regardless of the flag.
@@ -1418,6 +1432,16 @@ Driver::
 [[troubleshooting]]
 == Troubleshooting
 
+`Security provider(BCJSSE) is not registered` when the client starts::
+    Under the FIPS flavor the SSL context needs the `BCJSSE` provider.
+    Register `BCFIPS` and `BCJSSE` before the Mongo beans are created; see
+    xref:NUTSNBOLTS.adoc#running-under-fips[Running Under FIPS].
+
+Authentication fails under FIPS with SCRAM-SHA-1::
+    The driver computes SCRAM-SHA-1 with MD5, which `BCFIPS` does not provide.
+    Set `mechanism` to `SCRAM_SHA_256` on `MongoCredentialFactoryBean` and
+    create the user with that mechanism.
+
 `ThrongMappingException: Missing id property`::
     The entity has no `@Id` field. Add one or, if the entity is
     intended to be embedded rather than top-level, change the
@@ -1515,9 +1539,9 @@ No `aggregate` / `watch` surface::
     through `ThrongClient`. Use the driver's `MongoClient` directly
     for those operations.
 
-SCRAM-SHA-1 only in the credential factory::
-    `MongoCredentialFactoryBean` hard-codes SCRAM-SHA-1. For
-    SCRAM-SHA-256, X.509, Kerberos, AWS IAM, or OIDC, construct the
+SCRAM only in the credential factory::
+    `MongoCredentialFactoryBean` builds SCRAM-SHA-1 or SCRAM-SHA-256
+    credentials. For X.509, Kerberos, AWS IAM, or OIDC, construct the
     `MongoCredential` directly and inject it into
     `MongoClientSettingsFactoryBean`.
 
@@ -1554,6 +1578,10 @@ Compile-time dependency on Spring::
 | `MongoServerFactoryBean.isSingleton`
 | `true`
 | `MongoServerFactoryBean`.
+
+| `MongoCredentialFactoryBean.mechanism`
+| `SCRAM_SHA_1`
+| `MongoCredentialFactoryBean` field initializer.
 
 | `MongoCredentialFactoryBean.isSingleton`
 | `true`

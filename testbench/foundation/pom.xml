@@ -13,15 +13,68 @@
   <properties>
     <jigsaw.module.name>org.smallmind.testbench.foundation</jigsaw.module.name>
   </properties>
+  <profiles>
+    <profile>
+      <id>nonfips</id>
+      <activation>
+        <property>
+          <name>fips</name>
+          <value>!true</value>
+        </property>
+      </activation>
+      <properties>
+        <bouncycastle.module.name>org.bouncycastle.provider</bouncycastle.module.name>
+      </properties>
+      <dependencies>
+        <dependency>
+          <groupId>org.bouncycastle</groupId>
+          <artifactId>bcprov-jdk18on</artifactId>
+          <scope>compile</scope>
+        </dependency>
+      </dependencies>
+    </profile>
+    <profile>
+      <id>fips</id>
+      <activation>
+        <property>
+          <name>fips</name>
+          <value>true</value>
+        </property>
+      </activation>
+      <properties>
+        <bouncycastle.module.name>org.bouncycastle.fips.core</bouncycastle.module.name>
+        <maven.source.skip>true</maven.source.skip>
+      </properties>
+      <dependencies>
+        <dependency>
+          <groupId>org.bouncycastle</groupId>
+          <artifactId>bc-fips</artifactId>
+          <scope>compile</scope>
+        </dependency>
+        <dependency>
+          <groupId>org.bouncycastle</groupId>
+          <artifactId>bctls-fips</artifactId>
+          <scope>compile</scope>
+        </dependency>
+      </dependencies>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-jar-plugin</artifactId>
+            <configuration>
+              <classifier>${flavor.classifier}</classifier>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
   <dependencies>
-    <dependency>
-      <groupId>org.bouncycastle</groupId>
-      <artifactId>bcprov-jdk18on</artifactId>
-      <scope>compile</scope>
-    </dependency>
     <dependency>
       <groupId>org.smallmind</groupId>
       <artifactId>smallmind-nutsnbolts</artifactId>
+      <classifier>${flavor.classifier}</classifier>
       <scope>compile</scope>
     </dependency>
     <dependency>
@@ -30,4 +83,12 @@
       <scope>compile</scope>
     </dependency>
   </dependencies>
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>templating-maven-plugin</artifactId>
+      </plugin>
+    </plugins>
+  </build>
 </project>

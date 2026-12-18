@@ -52,11 +52,22 @@ public class DockerClientUtility {
    * typically with a try-with-resources block.
    *
    * @return a ready-to-use {@link DockerClient}
+   * @throws UnsupportedOperationException if docker-java requests its certificate-directory TLS configuration, which requires the ordinary Bouncy Castle jars ({@code bcprov-jdk18on} and {@code bcpkix-jdk18on}) on the class path; they are never present in a FIPS build
    */
   public static DockerClient createClient () {
 
     String dockerHost = System.getenv("DOCKER_HOST");
-    DockerClientConfig dockerClientConfig = DefaultDockerClientConfig.createDefaultConfigBuilder().withDockerHost((dockerHost == null) ? "tcp://localhost:2375" : dockerHost).build();
+    DockerClientConfig dockerClientConfig;
+
+    try {
+      dockerClientConfig = DefaultDockerClientConfig.createDefaultConfigBuilder().withDockerHost((dockerHost == null) ? "tcp://localhost:2375" : dockerHost).build();
+    } catch (NoClassDefFoundError noClassDefFoundError) {
+      if ("org/bouncycastle/jce/provider/BouncyCastleProvider".equals(noClassDefFoundError.getMessage())) {
+        throw new UnsupportedOperationException("docker-java certificate-directory TLS requires the ordinary Bouncy Castle jars (bcprov-jdk18on and bcpkix-jdk18on) on the class path, and they cannot be used with BC-FIPS", noClassDefFoundError);
+      }
+
+      throw noClassDefFoundError;
+    }
 
     return DockerClientImpl.getInstance(dockerClientConfig, new ApacheDockerHttpClient.Builder()
                                                               .dockerHost(dockerClientConfig.getDockerHost())

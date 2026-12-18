@@ -32,22 +32,25 @@
  */
 package org.smallmind.mongodb.utility.spring;
 
+import com.mongodb.AuthenticationMechanism;
 import com.mongodb.MongoCredential;
+import org.smallmind.nutsnbolts.lang.FormattedIllegalArgumentException;
 import org.springframework.beans.factory.FactoryBean;
 import org.springframework.beans.factory.InitializingBean;
 
 /**
- * Spring factory bean that produces {@link MongoCredential} instances from configured username, password, and source.
+ * Spring factory bean that produces SCRAM {@link MongoCredential} instances from configured username, password, source, and mechanism.
  */
 public class MongoCredentialFactoryBean implements InitializingBean, FactoryBean<MongoCredential> {
 
+  private AuthenticationMechanism mechanism = AuthenticationMechanism.SCRAM_SHA_1;
   private MongoCredential mongoCredential;
   private String user;
   private String password;
   private String source;
 
   /**
-   * Sets the username used for SCRAM-SHA-1 authentication.
+   * Sets the username used for SCRAM authentication.
    *
    * @param user the authentication username
    */
@@ -57,7 +60,7 @@ public class MongoCredentialFactoryBean implements InitializingBean, FactoryBean
   }
 
   /**
-   * Sets the password used for SCRAM-SHA-1 authentication.
+   * Sets the password used for SCRAM authentication.
    *
    * @param password the authentication password
    */
@@ -74,6 +77,17 @@ public class MongoCredentialFactoryBean implements InitializingBean, FactoryBean
   public void setSource (String source) {
 
     this.source = source;
+  }
+
+  /**
+   * Sets the SCRAM mechanism to authenticate with, either {@link AuthenticationMechanism#SCRAM_SHA_1} or {@link AuthenticationMechanism#SCRAM_SHA_256}.
+   * The default is SCRAM-SHA-1, which the driver computes with MD5, so a FIPS deployment sets SCRAM-SHA-256, which needs MongoDB 4.0 or later and a user created with that mechanism.
+   *
+   * @param mechanism the SCRAM mechanism
+   */
+  public void setMechanism (AuthenticationMechanism mechanism) {
+
+    this.mechanism = mechanism;
   }
 
   /**
@@ -111,10 +125,18 @@ public class MongoCredentialFactoryBean implements InitializingBean, FactoryBean
 
   /**
    * Builds the credential after properties have been set.
+   *
+   * @throws IllegalArgumentException if the mechanism is anything other than SCRAM-SHA-1 or SCRAM-SHA-256
    */
   @Override
   public void afterPropertiesSet () {
 
-    mongoCredential = MongoCredential.createScramSha1Credential(user, source, password.toCharArray());
+    if (AuthenticationMechanism.SCRAM_SHA_256.equals(mechanism)) {
+      mongoCredential = MongoCredential.createScramSha256Credential(user, source, password.toCharArray());
+    } else if ((mechanism == null) || AuthenticationMechanism.SCRAM_SHA_1.equals(mechanism)) {
+      mongoCredential = MongoCredential.createScramSha1Credential(user, source, password.toCharArray());
+    } else {
+      throw new FormattedIllegalArgumentException("Unsupported authentication mechanism(%s), use SCRAM_SHA_1 or SCRAM_SHA_256", mechanism);
+    }
   }
 }

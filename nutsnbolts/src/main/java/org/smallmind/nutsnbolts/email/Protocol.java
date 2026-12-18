@@ -33,6 +33,7 @@
 package org.smallmind.nutsnbolts.email;
 
 import java.util.Properties;
+import javax.net.ssl.SSLSocketFactory;
 import jakarta.mail.Authenticator;
 import jakarta.mail.Session;
 
@@ -64,6 +65,25 @@ public enum Protocol {
    */
   public Session getSession (String host, int port, Authentication authentication) {
 
+    return getSession(host, port, authentication, null, null, null);
+  }
+
+  /**
+   * Creates a Jakarta Mail {@link Session} as {@link #getSession(String, int, Authentication)} does, and additionally applies explicit TLS settings.
+   * Each setting is applied only when this protocol is secure and the argument is non-{@code null}; otherwise Jakarta Mail's own defaults remain in effect.
+   * The settings are written as {@code mail.smtp.ssl.socketFactory}, {@code mail.smtp.ssl.protocols} and {@code mail.smtp.ssl.ciphersuites}, so they also govern the STARTTLS upgrade.
+   * A FIPS deployment passes a socket factory from a {@code BCJSSE} context, for example one created with {@code SecurityDefaults.newSSLContext("TLS")}, together with {@code SecurityDefaults.getApprovedProtocols()} and {@code getApprovedCipherSuites()}.
+   *
+   * @param host            mail server host name or IP address
+   * @param port            mail server port number
+   * @param authentication  authentication strategy and credentials to apply to the session
+   * @param sslSocketFactory the socket factory used to establish TLS, or {@code null} for Jakarta Mail's default
+   * @param sslProtocols    the TLS protocol names to enable, or {@code null} for the JVM default
+   * @param sslCipherSuites the cipher suite names to enable, or {@code null} for the JVM default
+   * @return a ready-to-use Jakarta Mail {@link Session}
+   */
+  public Session getSession (String host, int port, Authentication authentication, SSLSocketFactory sslSocketFactory, String[] sslProtocols, String[] sslCipherSuites) {
+
     Properties properties = new Properties();
     Authenticator authenticator;
 
@@ -73,6 +93,15 @@ public enum Protocol {
 
     if (secure) {
       properties.setProperty("mail." + selector + ".starttls.enable", "true");
+      if (sslSocketFactory != null) {
+        properties.put("mail." + selector + ".ssl.socketFactory", sslSocketFactory);
+      }
+      if (sslProtocols != null) {
+        properties.setProperty("mail." + selector + ".ssl.protocols", String.join(" ", sslProtocols));
+      }
+      if (sslCipherSuites != null) {
+        properties.setProperty("mail." + selector + ".ssl.ciphersuites", String.join(" ", sslCipherSuites));
+      }
     }
 
     if ((authenticator = authentication.getAuthenticator()) != null) {

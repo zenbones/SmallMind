@@ -34,10 +34,11 @@ package org.smallmind.nutsnbolts.security;
 
 /**
  * Enumeration of the security providers recognized by the library, including a sentinel for the JVM default.
+ * {@link #BOUNCY_CASTLE} carries the provider name of the Bouncy Castle flavor the library was built with, {@code "BC"} (non-FIPS) or {@code "BCFIPS"} (FIPS).
  */
 public enum SecurityProvider {
 
-  DEFAULT(null), BOUNCY_CASTLE("BC");
+  DEFAULT(null), BOUNCY_CASTLE(BouncyCastleSupport.getProviderName());
 
   private final String providerName;
 

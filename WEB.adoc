@@ -235,7 +235,9 @@ Spring container is the system of record: you declare a
 `SSLInfo`::
     Aggregates the HTTPS listener configuration: port (default 443),
     `keySecureStore`, `trustSecureStore`, `requireClientAuth`, and `proxyMode`
-    (trusts upstream `SSL_CLIENT_*` and `X-Forwarded-For` headers).
+    (trusts upstream `SSL_CLIENT_*` and `X-Forwarded-For` headers). It also has
+    seven optional properties that choose store types, security providers, TLS
+    protocols and cipher suites; see <<web-grizzly-https>>.
 
 `@ServicePath`::
     Class-level annotation declaring a SOAP endpoint and the context it should
@@ -505,6 +507,7 @@ instance and run its body through `run` / `call`:
 * any pool or thread the application starts (see
   xref:NUTSNBOLTS.adoc#pkg-scope[`wrapThreadFactory`]).
 
+[[web-grizzly-https]]
 === HTTPS
 
 `SSLInfo` expects `SecureStore` values for the keystore and optional
@@ -525,6 +528,48 @@ sslInfo.setProxyMode(false);
 When `proxyMode=true`, the filter does not enforce its own certificate
 extraction — it assumes an upstream proxy has already populated the
 `SSL_CLIENT_*` headers and leaves them in place.
+
+`SSLInfo` also takes these optional properties. Leave any of them unset
+(`null`) to keep Grizzly's behavior:
+
+[cols="1,2",options="header"]
+|===
+| Property | Effect
+
+| `keyStoreType`, `trustStoreType`
+| Type of the keystore and truststore, for example `BCFKS`. The default is `JKS`.
+
+| `keyStoreProvider`, `trustStoreProvider`
+| Name of the security provider that reads each store, for example `BCFIPS`.
+The default is the first registered provider that supports the type.
+
+| `sslProvider`
+| Name of the JSSE provider, for example `BCJSSE`. When set, the SSL context and
+its `PKIX` key and trust manager factories all come from that provider. When unset,
+Grizzly uses the first registered JSSE provider.
+
+| `includeProtocols`
+| TLS protocol names to enable, for example `TLSv1.2` and `TLSv1.3`. The default
+is the JVM's selection.
+
+| `includeCipherSuites`
+| Cipher suite names to enable, as an allow-list. The default is the JVM's selection.
+|===
+
+A FIPS deployment sets the stores and providers explicitly and takes the protocol and
+cipher suite lists from `SecurityDefaults`. The application registers the `BCFIPS`
+and `BCJSSE` providers before the server starts; see xref:NUTSNBOLTS.adoc#running-under-fips[Running Under FIPS].
+
+[source,java]
+----
+sslInfo.setKeyStoreType("BCFKS");
+sslInfo.setKeyStoreProvider("BCFIPS");
+sslInfo.setTrustStoreType("BCFKS");
+sslInfo.setTrustStoreProvider("BCFIPS");
+sslInfo.setSslProvider("BCJSSE");
+sslInfo.setIncludeProtocols(SecurityDefaults.getApprovedProtocols());
+sslInfo.setIncludeCipherSuites(SecurityDefaults.getApprovedCipherSuites());
+----
 
 === WebSockets
 
@@ -700,7 +745,13 @@ Both accept the same installer POJOs with different package names.
     `file:/etc/ssl/…`) and a password. `SSLStore.getBytes()` reads the raw
     bytes which `JettyInitializingBean` wraps in `ByteArrayResource` (an
     in-memory `org.eclipse.jetty.util.resource.Resource` implementation) and
-    hands to `SslContextFactory.Server`.
+    hands to `SslContextFactory.Server`. `SSLInfo` also takes the same seven
+    optional properties as the Grizzly one (`keyStoreType`, `keyStoreProvider`,
+    `trustStoreType`, `trustStoreProvider`, `sslProvider`, `includeProtocols` and
+    `includeCipherSuites`; see <<web-grizzly-https>>). Unset properties keep
+    Jetty's behavior, including its `PKCS12` default store type. A FIPS deployment sets
+    them as in the Grizzly example and registers the `BCFIPS` and `BCJSSE`
+    providers first; see xref:NUTSNBOLTS.adoc#running-under-fips[Running Under FIPS].
 
 `JettyPostProcessor` + `JettyWebAppState` + `JettyWebAppStateLocator`::
     Same split-by-context-path pattern as the Grizzly version.
@@ -901,7 +952,10 @@ building blocks are:
 `org.smallmind.web.jersey.ssl`::
     `ClientUtility.clientBuilder()` returns a Jersey `ClientBuilder` with a
     permissive, all-accepting `SSLContext` and hostname verifier — intended
-    for development and test scenarios.
+    for development and test scenarios. It also replaces the JVM-wide default
+    socket factory of `HttpsURLConnection`. Under FIPS the context comes from
+    the `BCJSSE` provider, which the application must register first; the
+    all-accepting trust is not FIPS-compliant.
 
 === JSON serialisation
 
@@ -1169,8 +1223,8 @@ module is four classes under `org.smallmind.web.http.apache`.
     Singleton holder of a `CloseableHttpAsyncClient` with a
     `PoolingAsyncClientConnectionManager` sized at 300 connections per route
     and 300 total, `IOReactorConfig` with a 5-second socket timeout,
-    `HttpVersionPolicy.FORCE_HTTP_1`, and a permissive `SSLContext` that
-    trusts any certificate. The client is built in a static initializer;
+    `HttpVersionPolicy.FORCE_HTTP_1`, and an `SSLContext` that trusts any
+    certificate. The client is built in a static initializer;
     construction failure surfaces as a `StaticInitializationError`.
     The public surface is a single static method:
 +
@@ -1217,9 +1271,13 @@ or when you need the shared connection pool from multiple modules.
 
 === Tuning
 
-The pool size, socket timeout, and permissive TLS trust are hard-coded. If
-you need different defaults, fork `HttpClient`; the module is deliberately
-small.
+The pool size and socket timeout are hard-coded. If you need different
+defaults, fork `HttpClient`; the module is deliberately small.
+
+`HttpClient` accepts every server certificate chain; host names are still checked.
+Under FIPS its TLS context comes from the `BCJSSE` provider, which the application
+must register before `HttpClient` is first used, and accepting every chain is not
+FIPS-compliant.
 
 === Module path
 
@@ -1698,6 +1756,11 @@ and need no other runtime plumbing.
 
 == Troubleshooting
 
+`Security provider(BCJSSE) is not registered`, or a `StaticInitializationError` wrapping it::
+    The FIPS flavor builds its TLS contexts from the `BCJSSE` provider.
+    Register `BCFIPS` and `BCJSSE` before the first use of `HttpClient`,
+    `ClientUtility` or the HTTPS listener. See xref:NUTSNBOLTS.adoc#running-under-fips[Running Under FIPS].
+
 Jersey doesn't see my `@Path` beans::
     Make sure a `JerseyPostProcessor` bean exists in the same Spring context
     and that the container's `resourceConfig` property refers to it. The
@@ -1777,6 +1840,9 @@ JPA query from `web-json-query` throws on non-terminal wildcards::
 | web-grizzly             | `WebSocketOption.includeWsadlSupport` | `false`
 | web-jetty               | `WebSocketOption.maxSessionIdleTimeout` | `300000` (5 min)
 | web-grizzly / web-jetty | `SSLInfo.port`                        | `443`
+| web-grizzly             | `SSLInfo` store type                  | `JKS` (when `keyStoreType` / `trustStoreType` unset)
+| web-jetty               | `SSLInfo` store type                  | `PKCS12` (when `keyStoreType` / `trustStoreType` unset)
+| web-grizzly / web-jetty | `SSLInfo` provider, protocols, suites | unset, so the container and JVM defaults apply
 | web-grizzly / web-jetty | `*InitializingBean.port`              | `80`
 | web-jetty               | `*InitializingBean.allowInsecure`     | `true`
 | web-http                | `HttpClient` pool per-route           | `300`

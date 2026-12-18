@@ -45,6 +45,7 @@ import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import org.smallmind.nutsnbolts.resource.Resource;
 import org.smallmind.nutsnbolts.resource.ResourceException;
+import org.smallmind.nutsnbolts.security.SecurityDefaults;
 
 /**
  * Utility methods for building {@link TrustManager} arrays from certificate resources.
@@ -62,7 +63,7 @@ public class TrustManagerUtility {
    * @throws ResourceException        if the resource cannot be opened
    * @throws CertificateException     if the certificate cannot be parsed
    * @throws KeyStoreException        if the temporary keystore cannot be created or populated
-   * @throws NoSuchAlgorithmException if the default trust manager factory algorithm is unavailable
+   * @throws NoSuchAlgorithmException if the trust manager factory algorithm or its provider is unavailable
    */
   public static TrustManager[] load (String alias, Resource certResource)
     throws IOException, ResourceException, CertificateException, KeyStoreException, NoSuchAlgorithmException {
@@ -71,12 +72,12 @@ public class TrustManagerUtility {
 
       TrustManagerFactory trustManagerFactory;
       X509Certificate certificate = (X509Certificate)CertificateFactory.getInstance("X.509").generateCertificate(new BufferedInputStream(inputStream));
-      KeyStore keyStore = KeyStore.getInstance(KeyStore.getDefaultType());
+      KeyStore keyStore = SecurityDefaults.newTrustStore();
 
       keyStore.load(null, null);
       keyStore.setCertificateEntry(alias, certificate);
 
-      trustManagerFactory = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+      trustManagerFactory = SecurityDefaults.newTrustManagerFactory();
       trustManagerFactory.init(keyStore);
 
       return trustManagerFactory.getTrustManagers();

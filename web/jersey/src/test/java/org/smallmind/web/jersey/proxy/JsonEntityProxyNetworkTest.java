@@ -94,6 +94,8 @@ public class JsonEntityProxyNetworkTest {
   public void beforeClass ()
     throws Exception {
 
+    TlsTestSupport.register();
+
     server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     server.createContext("/", this::handleEcho);
     server.start();

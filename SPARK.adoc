@@ -940,6 +940,38 @@ the Singularity jar — same class, two definitions, different
 Exclusions match exactly on both coordinates. There is no
 glob / version / scope filtering — add an entry per artifact id.
 
+[[singularity-bc-fips]]
+==== Bouncy Castle FIPS provider
+
+Do not bundle `bc-fips` inside a Singularity jar. The provider checks its
+own integrity at start-up by reading the jar it was loaded from, and it
+cannot do that from a jar nested inside the bundle: the application stops
+with `FipsOperationError: Module checksum failed: unable to find`, even
+though the bundled copy is byte-for-byte the original. Exclude it from the
+bundle and supply it on the launch class path instead:
+
+[source,xml]
+----
+<exclusions>
+  <exclusion>
+    <groupId>org.bouncycastle</groupId>
+    <artifactId>bc-fips</artifactId>
+  </exclusion>
+</exclusions>
+----
+
+[source,shell]
+----
+java -Dorg.bouncycastle.fips.approved_only=true \
+     -cp application.jar:/opt/lib/bc-fips-2.1.3.jar \
+     org.smallmind.spark.singularity.boot.SingularityEntryPoint
+----
+
+`bctls-fips` and `bcutil-fips` may stay in the bundle. Register the
+providers first, as described in
+xref:NUTSNBOLTS.adoc#running-under-fips[Running Under FIPS]. Use the
+platform's class path separator (`;` on Windows).
+
 [[singularity-modular-mode]]
 === Modular Mode
 

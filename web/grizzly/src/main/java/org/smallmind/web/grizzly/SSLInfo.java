@@ -44,6 +44,13 @@ public class SSLInfo {
   private boolean requireClientAuth = false;
   private boolean proxyMode = false;
   private int port = 443;
+  private String keyStoreType;
+  private String keyStoreProvider;
+  private String trustStoreType;
+  private String trustStoreProvider;
+  private String sslProvider;
+  private String[] includeProtocols;
+  private String[] includeCipherSuites;
 
   /**
    * Returns the HTTPS listener port.
@@ -143,5 +150,152 @@ public class SSLInfo {
   public void setProxyMode (boolean proxyMode) {
 
     this.proxyMode = proxyMode;
+  }
+
+  /**
+   * Returns the keystore type, for example {@code BCFKS}.
+   *
+   * @return the configured value, or {@code null} to use the Grizzly default store type (JKS)
+   */
+  public String getKeyStoreType () {
+
+    return keyStoreType;
+  }
+
+  /**
+   * Sets the keystore type, for example {@code BCFKS}.
+   * Leaving this unset ({@code null}) uses the Grizzly default store type (JKS).
+   *
+   * @param keyStoreType the value to apply
+   */
+  public void setKeyStoreType (String keyStoreType) {
+
+    this.keyStoreType = keyStoreType;
+  }
+
+  /**
+   * Returns the name of the security provider that supplies the keystore implementation, for example {@code BCFIPS}.
+   *
+   * @return the configured value, or {@code null} to use the Grizzly default (first provider supporting the type)
+   */
+  public String getKeyStoreProvider () {
+
+    return keyStoreProvider;
+  }
+
+  /**
+   * Sets the name of the security provider that supplies the keystore implementation, for example {@code BCFIPS}.
+   * Leaving this unset ({@code null}) uses the Grizzly default (first provider supporting the type).
+   *
+   * @param keyStoreProvider the value to apply
+   */
+  public void setKeyStoreProvider (String keyStoreProvider) {
+
+    this.keyStoreProvider = keyStoreProvider;
+  }
+
+  /**
+   * Returns the truststore type, for example {@code BCFKS}.
+   *
+   * @return the configured value, or {@code null} to use the Grizzly default store type (JKS)
+   */
+  public String getTrustStoreType () {
+
+    return trustStoreType;
+  }
+
+  /**
+   * Sets the truststore type, for example {@code BCFKS}.
+   * Leaving this unset ({@code null}) uses the Grizzly default store type (JKS).
+   *
+   * @param trustStoreType the value to apply
+   */
+  public void setTrustStoreType (String trustStoreType) {
+
+    this.trustStoreType = trustStoreType;
+  }
+
+  /**
+   * Returns the name of the security provider that supplies the truststore implementation, for example {@code BCFIPS}.
+   *
+   * @return the configured value, or {@code null} to use the Grizzly default (first provider supporting the type)
+   */
+  public String getTrustStoreProvider () {
+
+    return trustStoreProvider;
+  }
+
+  /**
+   * Sets the name of the security provider that supplies the truststore implementation, for example {@code BCFIPS}.
+   * Leaving this unset ({@code null}) uses the Grizzly default (first provider supporting the type).
+   *
+   * @param trustStoreProvider the value to apply
+   */
+  public void setTrustStoreProvider (String trustStoreProvider) {
+
+    this.trustStoreProvider = trustStoreProvider;
+  }
+
+  /**
+   * Returns the name of the JSSE provider used to create the SSL context and its key and trust manager factories, for example {@code BCJSSE}.
+   *
+   * @return the configured value, or {@code null} to use the Grizzly default (the first registered JSSE provider)
+   */
+  public String getSslProvider () {
+
+    return sslProvider;
+  }
+
+  /**
+   * Sets the name of the JSSE provider used to create the SSL context and its key and trust manager factories, for example {@code BCJSSE}.
+   * Leaving this unset ({@code null}) uses the Grizzly default (the first registered JSSE provider).
+   *
+   * @param sslProvider the value to apply
+   */
+  public void setSslProvider (String sslProvider) {
+
+    this.sslProvider = sslProvider;
+  }
+
+  /**
+   * Returns the TLS protocol names to enable, for example {@code TLSv1.2} and {@code TLSv1.3}.
+   *
+   * @return the configured value, or {@code null} to use the JVM default protocol selection
+   */
+  public String[] getIncludeProtocols () {
+
+    return includeProtocols;
+  }
+
+  /**
+   * Sets the TLS protocol names to enable, for example {@code TLSv1.2} and {@code TLSv1.3}.
+   * Leaving this unset ({@code null}) uses the JVM default protocol selection.
+   *
+   * @param includeProtocols the value to apply
+   */
+  public void setIncludeProtocols (String[] includeProtocols) {
+
+    this.includeProtocols = includeProtocols;
+  }
+
+  /**
+   * Returns the cipher suite names to enable, as an explicit allow-list.
+   *
+   * @return the configured value, or {@code null} to use the JVM default cipher suite selection
+   */
+  public String[] getIncludeCipherSuites () {
+
+    return includeCipherSuites;
+  }
+
+  /**
+   * Sets the cipher suite names to enable, as an explicit allow-list.
+   * Leaving this unset ({@code null}) uses the JVM default cipher suite selection.
+   *
+   * @param includeCipherSuites the value to apply
+   */
+  public void setIncludeCipherSuites (String[] includeCipherSuites) {
+
+    this.includeCipherSuites = includeCipherSuites;
   }
 }

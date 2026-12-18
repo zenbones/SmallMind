@@ -12,6 +12,12 @@ The project targets Java 25 and is built with Maven. It integrates with widely-a
 libraries and platforms including Spring, Hibernate, Jakarta EE, Jetty, Netty, Kafka,
 RabbitMQ, MongoDB, and AWS, providing a consistent programming model across all of them.
 
+The build uses non-FIPS Bouncy Castle (`bcprov-jdk18on`, `bcpkix-jdk18on`) wherever a
+Bouncy Castle provider is required, and Bouncy Castle FIPS 2.1.3 when built with
+`-Dfips=true`. The two flavors cannot share a class path. Applications own provider
+registration, order and approved-only mode.
+See link:FIPS_UPDATE.md[the FIPS work order] for migration limits and remaining runtime checks.
+
 Licensed under the link:LICENSE.adoc[GNU Affero General Public License v3 and GNU Lesser General Public License v3].
 
 == Modules

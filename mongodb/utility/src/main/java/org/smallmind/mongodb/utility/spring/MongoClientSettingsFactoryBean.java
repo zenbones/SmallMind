@@ -51,6 +51,7 @@ import org.bson.codecs.configuration.CodecRegistries;
 import org.bson.codecs.configuration.CodecRegistry;
 import org.smallmind.nutsnbolts.resource.Resource;
 import org.smallmind.nutsnbolts.resource.ResourceException;
+import org.smallmind.nutsnbolts.security.SecurityDefaults;
 import org.smallmind.nutsnbolts.ssl.TrustManagerUtility;
 import org.springframework.beans.factory.FactoryBean;
 import org.springframework.beans.factory.InitializingBean;
@@ -336,7 +337,7 @@ public class MongoClientSettingsFactoryBean implements InitializingBean, Factory
     if (certResource == null) {
       sslContext = null;
     } else {
-      sslContext = SSLContext.getInstance("TLS");
+      sslContext = SecurityDefaults.newSSLContext("TLS");
       sslContext.init(null, TrustManagerUtility.load("tlsCert", certResource), new SecureRandom());
     }
 

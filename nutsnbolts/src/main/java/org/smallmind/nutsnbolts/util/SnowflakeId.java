@@ -61,7 +61,7 @@ public class SnowflakeId implements Comparable<SnowflakeId> {
 
   private static final int[] POWER_ARRAY = {1, 2, 4, 8, 16, 32, 64, 128};
 
-  private static final SecureRandom RANDOM = new SecureRandom(Bytes.getBytes(System.currentTimeMillis()));
+  private static final SecureRandom RANDOM = new SecureRandom();
 
   private static final byte[] MAC_BYTES = createMachineIdentifier();
   private static final byte[] JVM_BYTES = createJVMProcessIdentifier();

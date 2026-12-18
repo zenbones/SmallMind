@@ -32,12 +32,20 @@
  */
 package org.smallmind.web.grizzly;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.net.BindException;
 import java.nio.file.Paths;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.Map;
+import javax.net.ssl.KeyManager;
+import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManager;
+import javax.net.ssl.TrustManagerFactory;
 import jakarta.servlet.DispatcherType;
 import org.glassfish.grizzly.IOStrategy;
 import org.glassfish.grizzly.http.server.AddOn;
@@ -59,6 +67,7 @@ import org.glassfish.jersey.servlet.ServletContainer;
 import org.smallmind.nutsnbolts.context.PerApplicationContext;
 import org.smallmind.nutsnbolts.context.web.PerApplicationContextFilter;
 import org.smallmind.nutsnbolts.io.PathUtility;
+import org.smallmind.nutsnbolts.lang.SecureStore;
 import org.smallmind.nutsnbolts.resource.ResourceException;
 import org.smallmind.nutsnbolts.scope.PerApplicationScope;
 import org.smallmind.nutsnbolts.scope.ScopeException;
@@ -630,25 +639,66 @@ public class GrizzlyInitializingBean implements GrizzlyWebAppStateLocator, Initi
    *
    * @param sslInfo SSL configuration specifying port, keystores, and client-auth requirements
    * @return configured HTTPS listener
-   * @throws IOException       if key material cannot be read from the secure stores
-   * @throws ResourceException if the secure stores cannot supply the credential bytes
+   * @throws IOException              if key material cannot be read from the secure stores
+   * @throws ResourceException        if the secure stores cannot supply the credential bytes
+   * @throws GeneralSecurityException if a store cannot be loaded or a named provider cannot supply a required service
    */
   private NetworkListener generateSecureNetworkListener (SSLInfo sslInfo)
-    throws IOException, ResourceException {
+    throws IOException, ResourceException, GeneralSecurityException {
 
     NetworkListener secureListener = new NetworkListener("grizzlySecure", host, sslInfo.getPort());
-    SSLContextConfigurator sslContextConfigurator = new SSLContextConfigurator();
 
     secureListener.setSecure(true);
+    secureListener.setSSLEngineConfig(newSSLEngineConfigurator(sslInfo));
 
-    if (sslInfo.getKeySecureStore() != null) {
-      sslContextConfigurator.setKeyStoreBytes(sslInfo.getKeySecureStore().getBytes());
-      sslContextConfigurator.setKeyStorePass(sslInfo.getKeySecureStore().getPassword());
-    }
+    return secureListener;
+  }
 
-    if (sslInfo.getTrustSecureStore() != null) {
-      sslContextConfigurator.setTrustStoreBytes(sslInfo.getTrustSecureStore().getBytes());
-      sslContextConfigurator.setTrustStorePass(sslInfo.getTrustSecureStore().getPassword());
+  /**
+   * Builds the server-mode SSL engine configurator from the given SSL info.
+   * Store types, store providers, the JSSE provider, protocols, and cipher suites are applied only when set on the {@link SSLInfo}; otherwise Grizzly's defaults remain in effect.
+   * When {@link SSLInfo#getSslProvider()} is set, the key manager factory, trust manager factory, and SSL context all come from that provider, because Grizzly's own configurator always selects the first registered provider for them.
+   *
+   * @param sslInfo SSL configuration specifying keystores, providers, protocols, cipher suites, and client-auth requirements
+   * @return a configured SSL engine configurator
+   * @throws IOException              if key material cannot be read from the secure stores
+   * @throws ResourceException        if the secure stores cannot supply the credential bytes
+   * @throws GeneralSecurityException if a store cannot be loaded or a named provider cannot supply a required service
+   */
+  static SSLEngineConfigurator newSSLEngineConfigurator (SSLInfo sslInfo)
+    throws IOException, ResourceException, GeneralSecurityException {
+
+    SSLContext sslContext;
+
+    if (sslInfo.getSslProvider() != null) {
+      sslContext = newProviderSSLContext(sslInfo);
+    } else {
+
+      SSLContextConfigurator sslContextConfigurator = new SSLContextConfigurator();
+
+      if (sslInfo.getKeySecureStore() != null) {
+        sslContextConfigurator.setKeyStoreBytes(sslInfo.getKeySecureStore().getBytes());
+        sslContextConfigurator.setKeyStorePass(sslInfo.getKeySecureStore().getPassword());
+        if (sslInfo.getKeyStoreType() != null) {
+          sslContextConfigurator.setKeyStoreType(sslInfo.getKeyStoreType());
+        }
+        if (sslInfo.getKeyStoreProvider() != null) {
+          sslContextConfigurator.setKeyStoreProvider(sslInfo.getKeyStoreProvider());
+        }
+      }
+
+      if (sslInfo.getTrustSecureStore() != null) {
+        sslContextConfigurator.setTrustStoreBytes(sslInfo.getTrustSecureStore().getBytes());
+        sslContextConfigurator.setTrustStorePass(sslInfo.getTrustSecureStore().getPassword());
+        if (sslInfo.getTrustStoreType() != null) {
+          sslContextConfigurator.setTrustStoreType(sslInfo.getTrustStoreType());
+        }
+        if (sslInfo.getTrustStoreProvider() != null) {
+          sslContextConfigurator.setTrustStoreProvider(sslInfo.getTrustStoreProvider());
+        }
+      }
+
+      sslContext = sslContextConfigurator.createSSLContext(true);
     }
 
     /* SSLEngineConfigurator parameters are (sslContext, clientMode, needClientAuth, wantClientAuth):
@@ -660,9 +710,77 @@ public class GrizzlyInitializingBean implements GrizzlyWebAppStateLocator, Initi
      *    certificate optionally only when it is not required keeps mutual TLS enforceable while still exposing
      *    any presented certificate to the ClientAuthProxyFilter.
      */
-    SSLEngineConfigurator sslEngineConfig = new SSLEngineConfigurator(sslContextConfigurator.createSSLContext(true), false, sslInfo.isRequireClientAuth(), !sslInfo.isRequireClientAuth());
-    secureListener.setSSLEngineConfig(sslEngineConfig);
+    SSLEngineConfigurator sslEngineConfig = new SSLEngineConfigurator(sslContext, false, sslInfo.isRequireClientAuth(), !sslInfo.isRequireClientAuth());
 
-    return secureListener;
+    if (sslInfo.getIncludeProtocols() != null) {
+      sslEngineConfig.setEnabledProtocols(sslInfo.getIncludeProtocols());
+    }
+    if (sslInfo.getIncludeCipherSuites() != null) {
+      sslEngineConfig.setEnabledCipherSuites(sslInfo.getIncludeCipherSuites());
+    }
+
+    return sslEngineConfig;
+  }
+
+  /**
+   * Creates the SSL context entirely from the JSSE provider named by {@link SSLInfo#getSslProvider()}, loading each store with the configured type and provider.
+   * Stores that are not configured are simply omitted, and an omitted truststore leaves trust to the provider's default trust manager.
+   * The key manager and trust manager factories use the {@code PKIX} algorithm.
+   *
+   * @param sslInfo SSL configuration naming the JSSE provider
+   * @return an initialized SSL context
+   * @throws IOException              if key material cannot be read from the secure stores
+   * @throws ResourceException        if the secure stores cannot supply the credential bytes
+   * @throws GeneralSecurityException if a store cannot be loaded or the provider cannot supply a required service
+   */
+  private static SSLContext newProviderSSLContext (SSLInfo sslInfo)
+    throws IOException, ResourceException, GeneralSecurityException {
+
+    SSLContext sslContext = SSLContext.getInstance("TLS", sslInfo.getSslProvider());
+    KeyManager[] keyManagers = null;
+    TrustManager[] trustManagers = null;
+
+    if (sslInfo.getKeySecureStore() != null) {
+
+      KeyManagerFactory keyManagerFactory = KeyManagerFactory.getInstance("PKIX", sslInfo.getSslProvider());
+      char[] keyPassword = sslInfo.getKeySecureStore().getPassword().toCharArray();
+
+      keyManagerFactory.init(loadStore(sslInfo.getKeySecureStore(), sslInfo.getKeyStoreType(), sslInfo.getKeyStoreProvider()), keyPassword);
+      keyManagers = keyManagerFactory.getKeyManagers();
+    }
+
+    if (sslInfo.getTrustSecureStore() != null) {
+
+      TrustManagerFactory trustManagerFactory = TrustManagerFactory.getInstance("PKIX", sslInfo.getSslProvider());
+
+      trustManagerFactory.init(loadStore(sslInfo.getTrustSecureStore(), sslInfo.getTrustStoreType(), sslInfo.getTrustStoreProvider()));
+      trustManagers = trustManagerFactory.getTrustManagers();
+    }
+
+    sslContext.init(keyManagers, trustManagers, null);
+
+    return sslContext;
+  }
+
+  /**
+   * Loads a keystore from the secure store's bytes, defaulting the type to {@code JKS} as Grizzly does.
+   *
+   * @param secureStore  the bytes and password of the store
+   * @param type         the store type, or {@code null} for {@code JKS}
+   * @param providerName the store provider, or {@code null} for the first provider supporting the type
+   * @return the loaded store
+   * @throws IOException              if the bytes cannot be read
+   * @throws ResourceException        if the secure store cannot supply its bytes
+   * @throws GeneralSecurityException if the store type or provider is unavailable or the store cannot be loaded
+   */
+  private static KeyStore loadStore (SecureStore secureStore, String type, String providerName)
+    throws IOException, ResourceException, GeneralSecurityException {
+
+    String storeType = (type == null) ? "JKS" : type;
+    KeyStore keyStore = (providerName == null) ? KeyStore.getInstance(storeType) : KeyStore.getInstance(storeType, providerName);
+
+    keyStore.load(new ByteArrayInputStream(secureStore.getBytes()), secureStore.getPassword().toCharArray());
+
+    return keyStore;
   }
 }

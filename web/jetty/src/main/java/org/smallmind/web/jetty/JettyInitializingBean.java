@@ -335,28 +335,12 @@ public class JettyInitializingBean implements JettyWebAppStateLocator, Initializ
     if (sslInfo != null) {
 
       ServerConnector sslConnector;
-      SslContextFactory.Server sslContextFactory = new SslContextFactory.Server();
+      SslContextFactory.Server sslContextFactory = newSslContextFactory(sslInfo);
       HttpConfiguration httpsConfig = new HttpConfiguration(httpConfig);
 
       httpsConfig.setSecureScheme("https");
       httpsConfig.setSecurePort(sslInfo.getPort());
       httpsConfig.addCustomizer(new SecureRequestCustomizer());
-
-      sslContextFactory.setKeyStorePassword(sslInfo.getKeySSLStore().getPassword());
-      try {
-        sslContextFactory.setKeyStoreResource(new ByteArrayResource(sslInfo.getKeySSLStore().getBytes()));
-      } catch (IOException | ResourceException exception) {
-        throw new JettyInitializationException(exception);
-      }
-
-      sslContextFactory.setTrustStorePassword(sslInfo.getTrustSSLStore().getPassword());
-      try {
-        sslContextFactory.setTrustStoreResource(new ByteArrayResource(sslInfo.getTrustSSLStore().getBytes()));
-      } catch (IOException | ResourceException exception) {
-        throw new JettyInitializationException(exception);
-      }
-
-      sslContextFactory.setNeedClientAuth(sslInfo.isRequireClientAuth());
 
       sslConnector = new ServerConnector(server, new SslConnectionFactory(sslContextFactory, HttpVersion.HTTP_1_1.asString()), new HttpConnectionFactory(httpsConfig));
       sslConnector.setHost(host);
@@ -545,6 +529,59 @@ public class JettyInitializingBean implements JettyWebAppStateLocator, Initializ
     } catch (Exception exception) {
       throw new JettyInitializationException(exception);
     }
+  }
+
+  /**
+   * Builds the Jetty SSL context factory from the supplied configuration.
+   * Store types, store providers, the JSSE provider, protocols, and cipher suites are applied only when set on the {@link SSLInfo}; otherwise Jetty's defaults remain in effect.
+   *
+   * @param sslInfo the keystore, truststore, and optional provider and protocol settings
+   * @return a configured server SSL context factory
+   * @throws JettyInitializationException if a store cannot be read
+   */
+  static SslContextFactory.Server newSslContextFactory (SSLInfo sslInfo) {
+
+    SslContextFactory.Server sslContextFactory = new SslContextFactory.Server();
+
+    sslContextFactory.setKeyStorePassword(sslInfo.getKeySSLStore().getPassword());
+    try {
+      sslContextFactory.setKeyStoreResource(new ByteArrayResource(sslInfo.getKeySSLStore().getBytes()));
+    } catch (IOException | ResourceException exception) {
+      throw new JettyInitializationException(exception);
+    }
+
+    sslContextFactory.setTrustStorePassword(sslInfo.getTrustSSLStore().getPassword());
+    try {
+      sslContextFactory.setTrustStoreResource(new ByteArrayResource(sslInfo.getTrustSSLStore().getBytes()));
+    } catch (IOException | ResourceException exception) {
+      throw new JettyInitializationException(exception);
+    }
+
+    sslContextFactory.setNeedClientAuth(sslInfo.isRequireClientAuth());
+
+    if (sslInfo.getKeyStoreType() != null) {
+      sslContextFactory.setKeyStoreType(sslInfo.getKeyStoreType());
+    }
+    if (sslInfo.getKeyStoreProvider() != null) {
+      sslContextFactory.setKeyStoreProvider(sslInfo.getKeyStoreProvider());
+    }
+    if (sslInfo.getTrustStoreType() != null) {
+      sslContextFactory.setTrustStoreType(sslInfo.getTrustStoreType());
+    }
+    if (sslInfo.getTrustStoreProvider() != null) {
+      sslContextFactory.setTrustStoreProvider(sslInfo.getTrustStoreProvider());
+    }
+    if (sslInfo.getSslProvider() != null) {
+      sslContextFactory.setProvider(sslInfo.getSslProvider());
+    }
+    if (sslInfo.getIncludeProtocols() != null) {
+      sslContextFactory.setIncludeProtocols(sslInfo.getIncludeProtocols());
+    }
+    if (sslInfo.getIncludeCipherSuites() != null) {
+      sslContextFactory.setIncludeCipherSuites(sslInfo.getIncludeCipherSuites());
+    }
+
+    return sslContextFactory;
   }
 
   /**

@@ -32,7 +32,7 @@
  */
 module org.smallmind.testbench.foundation {
 
-  requires org.bouncycastle.provider;
+  requires ${bouncycastle.module.name};
   requires org.smallmind.nutsnbolts;
   requires org.yaml.snakeyaml;
 

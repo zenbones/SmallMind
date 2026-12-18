@@ -32,6 +32,7 @@
  */
 package org.smallmind.scribe.pen;
 
+import javax.net.ssl.SSLSocketFactory;
 import org.smallmind.nutsnbolts.email.Authentication;
 import org.smallmind.nutsnbolts.email.Mail;
 import org.smallmind.nutsnbolts.email.Postman;
@@ -95,7 +96,25 @@ public class EmailAppender extends AbstractFormattedAppender {
    */
   public EmailAppender (String smtpServer, int smtpPort, Authentication authentication, boolean secure) {
 
-    postman = new Postman(smtpServer, smtpPort, authentication, secure);
+    this(smtpServer, smtpPort, authentication, secure, null, null, null);
+  }
+
+  /**
+   * Constructs an email appender with full control over the SMTP transport settings, including explicit TLS settings.
+   * The TLS arguments apply only when {@code secure} is {@code true}, and each {@code null} argument leaves Jakarta Mail's default in effect.
+   * Under FIPS, pass the socket factory of a {@code SecurityDefaults.newSSLContext("TLS")} context together with {@code SecurityDefaults.getApprovedProtocols()} and {@code getApprovedCipherSuites()}.
+   *
+   * @param smtpServer       hostname or IP address of the SMTP server
+   * @param smtpPort         TCP port on which the SMTP server is listening
+   * @param authentication   the authentication mode to use when connecting to the server
+   * @param secure           {@code true} to enable TLS/SSL; {@code false} for a plain-text connection
+   * @param sslSocketFactory the socket factory used to establish TLS, or {@code null} for the default
+   * @param sslProtocols     the TLS protocol names to enable, or {@code null} for the JVM default
+   * @param sslCipherSuites  the cipher suite names to enable, or {@code null} for the JVM default
+   */
+  public EmailAppender (String smtpServer, int smtpPort, Authentication authentication, boolean secure, SSLSocketFactory sslSocketFactory, String[] sslProtocols, String[] sslCipherSuites) {
+
+    postman = new Postman(smtpServer, smtpPort, authentication, secure, sslSocketFactory, sslProtocols, sslCipherSuites);
   }
 
   /**

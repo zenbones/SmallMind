@@ -42,7 +42,6 @@ import java.security.cert.X509Certificate;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Date;
-import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
@@ -63,8 +62,8 @@ public class CertificateUtilityTest {
   @BeforeClass
   public void registerBouncyCastleProvider () {
 
-    if (Security.getProvider("BC") == null) {
-      Security.addProvider(new BouncyCastleProvider());
+    if (Security.getProvider(BouncyCastleSupport.getProviderName()) == null) {
+      Security.addProvider(BouncyCastleSupport.newProvider());
     }
   }
 

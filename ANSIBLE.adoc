@@ -76,7 +76,7 @@ services read it natively.
 
 | `VaultTumbler`
 | Low-level cryptographic engine. Derives keys via PBKDF2WithHmacSHA256, encrypts
-  with AES/CTR/PKCS7Padding, and authenticates with HMAC-SHA256. Use it directly
+  with AES-CTR after PKCS#7 padding, and authenticates with HMAC-SHA256. Use it directly
   only when you already hold the raw binary fields (e.g., reading from a format
   other than the `$ANSIBLE_VAULT` text wrapper).
 
@@ -137,27 +137,22 @@ is line-wrapped at 80 columns to match `ansible-vault`'s own output exactly.
 
 Ansible Vault uses an encrypt-then-MAC construction with PBKDF2 key derivation:
 
-. A 32-byte random salt is generated per encryption (or read from the file on
+. A 32-byte salt is generated with `SecureRandom` per encryption (or read from the file on
   decryption).
 . `PBKDF2WithHmacSHA256(password, salt, iterations=10000, output=640 bits)`
   produces 80 bytes of key material.
 . The key material is partitioned: bytes 0–31 are the AES-256 key, bytes 32–63
   are the HMAC-SHA256 key, bytes 64–79 are the 16-byte AES-CTR initialization
   vector.
-. The plaintext is encrypted with `AES/CTR/PKCS7Padding` under the AES key and
-  IV.
+. `VaultTumbler` applies PKCS#7 padding to a 16-byte boundary, adding a full
+  block for aligned or empty input. It then encrypts with `AES/CTR/NoPadding`.
 . HMAC-SHA256 is computed over the ciphertext (not the plaintext — this is the
   standard encrypt-then-MAC order) and stored alongside it.
 
-Decryption reverses this: the salt is read from the file, the same 80 bytes of
-key material are re-derived, the HMAC is recomputed and compared against the
-stored tag, and only on match is the ciphertext decrypted.
-
-Because the HMAC key is itself derived from the password, a wrong password
-produces a wrong HMAC key, which produces a mismatched tag on the very first
-check. That is why `VaultTumbler.decrypt` raises `VaultPasswordException` on
-HMAC mismatch — in this construction, HMAC failure essentially always means the
-password is wrong, not that the ciphertext is damaged.
+Decryption derives the same keys and authenticates the ciphertext before
+decrypting it. A wrong password or modified ciphertext causes an HMAC
+mismatch and raises `VaultPasswordException`. Invalid authenticated lengths
+or PKCS#7 padding raise `VaultCodecException`.
 
 == Primary use cases
 
@@ -323,10 +318,8 @@ Everything the module throws is a `VaultCodecException` (or a subclass), plus
 the expected `IOException` from stream I/O. The distinction that matters at
 runtime is:
 
-* `VaultPasswordException` — the password is wrong. This is actionable by
-  prompting the user again, falling back to a secondary vault id, or reporting
-  an authentication failure. It is not a reason to suspect file corruption or
-  a bug in the module.
+* `VaultPasswordException` indicates an HMAC mismatch. Check the password and
+  the integrity of the supplied ciphertext.
 * `VaultCodecException` (base class, not the subclass) — the file is not a
   recognizable vault: header doesn't start with `$ANSIBLE_VAULT`, version isn't
   1.1 or 1.2, cipher isn't `AES256`, body is truncated at a field boundary, or
@@ -379,13 +372,44 @@ try {
 The module depends on exactly one other SmallMind module:
 
 * `smallmind-nutsnbolts` — for `HexCodec` (the double-hex encoding),
-  `EncryptionUtility` (the JCA `Cipher` wrapper used for AES/CTR/PKCS7Padding),
+  `EncryptionUtility` (the JCA `Cipher` wrapper used for AES/CTR/NoPadding),
   `FormattedException` (the base class for `VaultCodecException`), and
   `CommandLineException` (thrown by `VaultId` on malformed specs).
 
-No third-party runtime dependencies. All cryptographic work goes through the
-standard JCA (`javax.crypto.*`), so any Java 8+ JVM with a default provider is
-sufficient.
+The module has no compile-scope Bouncy Castle dependency. `VaultTumbler` asks the
+JCA for `PBKDF2WithHmacSHA256`, `HmacSHA256` and `AES/CTR/NoPadding`, so it works with
+the default JDK providers or with either Bouncy Castle flavor; the application controls
+provider selection and approved-only mode.
+
+NOTE: Vault files are readable and writable in both flavors. The ciphertext is
+byte-identical to what `AES/CTR/PKCS7Padding` produces under non-FIPS Bouncy Castle,
+so existing vault files need no migration.
+
+NOTE: Under an approved-only BCFIPS provider, PBKDF2 enforces a minimum password
+length, so a short password can surface as a `VaultCodecException`.
+
+=== Running the module tests
+
+The tests need a Bouncy Castle provider, which the module's POM adds at test scope
+only. The Maven property `fips` selects the flavor:
+
+[cols="1,2,2",options="header"]
+|===
+| Command | Test-scope dependency | Provider registered by the tests
+
+| `mvn -pl ansible -am test`
+| `bcprov-jdk18on`
+| `BC`
+
+| `mvn -Dfips=true -pl ansible -am test`
+| `bc-fips`
+| `BCFIPS`
+|===
+
+The tests register the provider through `BouncyCastleSupport` from
+`smallmind-nutsnbolts`. Use `-am` so `smallmind-nutsnbolts` is built from the reactor
+in the same flavor; running the module's `pom.xml` alone resolves it from the local
+repository. See link:NUTSNBOLTS.adoc[NutsNBolts] for the flavor rules.
 
 Module name (for `requires`): `org.smallmind.ansible`
 

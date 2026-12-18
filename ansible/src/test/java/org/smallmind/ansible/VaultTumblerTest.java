@@ -34,7 +34,8 @@ package org.smallmind.ansible;
 
 import java.nio.charset.StandardCharsets;
 import java.security.Security;
-import org.bouncycastle.jce.provider.BouncyCastleProvider;
+import java.util.HexFormat;
+import org.smallmind.nutsnbolts.security.BouncyCastleSupport;
 import org.testng.Assert;
 import org.testng.annotations.BeforeClass;
 import org.testng.annotations.Test;
@@ -53,8 +54,8 @@ public class VaultTumblerTest {
   @BeforeClass
   public void beforeClass () {
 
-    if (Security.getProvider(BouncyCastleProvider.PROVIDER_NAME) == null) {
-      Security.addProvider(new BouncyCastleProvider());
+    if (Security.getProvider(BouncyCastleSupport.getProviderName()) == null) {
+      Security.addProvider(BouncyCastleSupport.newProvider());
     }
   }
 
@@ -84,6 +85,8 @@ public class VaultTumblerTest {
     VaultCake cake = new VaultTumbler(PASSWORD, FIXED_SALT).encrypt(plaintext);
 
     Assert.assertSame(cake.getSalt(), FIXED_SALT);
+    Assert.assertEquals(HexFormat.of().formatHex(cake.getEncrypted()), "090591ee91143a65db71e24f4fd71f100d26683c72fbdcf24fc3e49c8d3ad425");
+    Assert.assertEquals(HexFormat.of().formatHex(cake.getHmac()), "0375e704964e1d26aed2d2b22799b24eaa052753584e52786d7d8ca61b6043f3");
 
     byte[] recovered = new VaultTumbler(PASSWORD, FIXED_SALT).decrypt(cake.getHmac(), cake.getEncrypted());
 
@@ -96,7 +99,20 @@ public class VaultTumblerTest {
     VaultCake cake = new VaultTumbler(PASSWORD, FIXED_SALT).encrypt(new byte[0]);
     byte[] recovered = new VaultTumbler(PASSWORD, FIXED_SALT).decrypt(cake.getHmac(), cake.getEncrypted());
 
+    Assert.assertEquals(cake.getEncrypted().length, 16);
     Assert.assertEquals(recovered.length, 0);
+  }
+
+  public void testAuthenticatedInvalidPaddingIsRejected ()
+    throws VaultCodecException {
+
+    byte[] encrypted = HexFormat.of().parseHex("0c0184ea8218326ad363f7474d960e73");
+    byte[] hmac = HexFormat.of().parseHex("58df06cc64f5f201d05c94d29aa30e2888f55c17fc805faa78b4654405508aeb");
+    VaultTumbler tumbler = new VaultTumbler(PASSWORD, FIXED_SALT);
+
+    VaultCodecException exception = Assert.expectThrows(VaultCodecException.class, () -> tumbler.decrypt(hmac, encrypted));
+
+    Assert.assertEquals(exception.getMessage(), "Invalid vault PKCS7 padding");
   }
 
   @Test(expectedExceptions = VaultPasswordException.class)

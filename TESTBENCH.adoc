@@ -77,7 +77,7 @@ Tests on the classpath are the supported configuration for every testbench artif
 * `org.smallmind.testbench.condition` exports `org.smallmind.testbench.condition` and re-exports `org.smallmind.nutsnbolts` (`requires transitive`). It requires `org.smallmind.testbench.docker` and the automatic modules `com.github.dockerjava.api` and `com.rabbitmq.client`. `RabbitMQAvailableTestCondition` takes RabbitMQ `Address` arguments, and automatic modules are never re-exported, so a module that constructs it also requires `com.rabbitmq.client`. `amqp-client` brings Netty, and `netty-codec-marshalling` and `netty-codec-protobuf` declare `requires` on modules that are not supplied (`org.jboss.marshalling`, `com.google.protobuf`). Nothing in a normal graph resolves those two Netty modules, so this only surfaces with `--add-modules ALL-MODULE-PATH` or a tool that resolves every module, such as `jdeps`.
 * `org.smallmind.testbench.groundwater` exports `org.smallmind.testbench.groundwater` and re-exports `org.smallmind.testbench.docker` (`requires transitive`), whose types appear in `AbstractGroundwaterTest`'s constructor. It requires `org.smallmind.testbench.condition` and the TestNG automatic module `org.testng`; a test class that extends `AbstractGroundwaterTest` uses TestNG annotations and requires `org.testng` itself.
 * `org.smallmind.testbench.logger` requires `org.smallmind.scribe.pen` and opens `org.smallmind.testbench.logger` unconditionally so `classpath:org/smallmind/testbench/logger/logging.xml` stays loadable from other modules.
-* `org.smallmind.testbench.foundation` exports nothing, because it has no classes. It opens `org.smallmind.testbench.foundation` unconditionally so `classpath:org/smallmind/testbench/foundation/foundation.xml` and `global.yaml` stay loadable from other modules. It requires `org.smallmind.nutsnbolts`, `org.bouncycastle.provider`, and `org.yaml.snakeyaml`, the three modules `foundation.xml` and `global.yaml` need, so requiring `org.smallmind.testbench.foundation` brings them into the module graph. Spring itself is not named; the test that loads the context supplies it.
+* `org.smallmind.testbench.foundation` exports nothing, because it has no classes. It opens `org.smallmind.testbench.foundation` unconditionally so `classpath:org/smallmind/testbench/foundation/foundation.xml` and `global.yaml` stay loadable from other modules. It requires `org.smallmind.nutsnbolts`, `org.yaml.snakeyaml`, and the Bouncy Castle module for the build flavor (`org.bouncycastle.provider` by default, `org.bouncycastle.fips.core` when built with `-Dfips=true`), the three modules `foundation.xml` and `global.yaml` need, so requiring `org.smallmind.testbench.foundation` brings them into the module graph. Spring itself is not named; the test that loads the context supplies it.
 * `org.smallmind.testbench.style` exports `org.smallmind.testbench.style`, re-exports `java.xml` (`requires transitive`), and requires `org.smallmind.nutsnbolts` and `jdk.jdi`. It opens its package unconditionally because `DependencyOrganizer` and `DependencyReducer` load `pretty-print.xslt` through the thread context class loader.
 
 == Conceptual Model
@@ -288,7 +288,12 @@ DockerTmpFs scratch = DockerTmpFs.create("/var/lib/mysql", "rw,noexec,nosuid,siz
 
 [IMPORTANT]
 ====
-The `tcp://localhost:2375` default expects a daemon listening on an *unencrypted* TCP port. On a developer machine that exposes Docker only over the default socket, or over TLS on `2376`, you must set `DOCKER_HOST` accordingly before running the tests.
+The `tcp://localhost:2375` default expects a daemon listening on an *unencrypted* TCP port. For a local socket or named pipe, set `DOCKER_HOST` accordingly.
+The certificate-directory TLS path in docker-java 3.7.1 needs the ordinary Bouncy Castle jars
+(`bcprov-jdk18on` and `bcpkix-jdk18on`), which `testbench-docker` brings in through `docker-java-core` in a
+default build. In a `-Dfips=true` build they are excluded and cannot be on the class path. With
+`DOCKER_TLS_VERIFY=1` and a valid certificate directory, `createClient()` then throws
+`UnsupportedOperationException`. It never retries over plaintext.
 ====
 
 == The Condition Layer
@@ -400,8 +405,14 @@ For Spring-assembled tests, the module also ships an equivalent `logging.xml` (S
 
 * `PerApplicationContext` — the per-application context many SmallMind runtime types resolve against (Claxon instrumentation, the ORM DAO registry, the wire context). Several of this repository's components throw without one attached to the current thread, so the foundation context establishes it. Constructing the bean attaches the map to the refresh thread and leaves it there, so every test on that thread, and every thread it starts, carries it.
 * `SpringContextRefreshedAnnouncer` with application name `Epicenter`.
-* `SecurityProviderInitializingBean` registering the BouncyCastle provider.
+* `SecurityProviderInitializingBean` registering the Bouncy Castle provider for the active Spring profile (see below), and a `SecurityProviderAssertion` that stops the context when that provider is not first in the JVM's provider order.
 * `SystemPropertyInitializingBean` and a `PropertyPlaceholderConfigurer` that resolves placeholders from `classpath:org/smallmind/testbench/foundation/global.yaml` and, if present, `file:${user.home}/.m2/local.yaml` — letting a developer override test properties locally without touching the checked-in defaults.
+
+The provider is selected by Spring profile. Without the `fips` profile, the context places `BouncyCastleProvider` (`BC`) first in the provider order. With the `fips` profile active, it places `BouncyCastleFipsProvider` (`BCFIPS`) first, followed by the `BCJSSE` provider built in FIPS mode on it. A provider that is already registered is moved to the front rather than replaced. The assertion checks only the provider and its position; it does not require approved-only mode.
+The module is built per flavor: `bcprov-jdk18on` by default, `bc-fips` and `bctls-fips` with `-Dfips=true`, so the profile must match the jars on the classpath.
+A `-Dfips=true` build installs the module as `testbench-foundation-<version>-fips.jar`; depend on it with `<classifier>fips</classifier>`. The default build installs the jar without a classifier.
+When Maven surefire runs a `-Dfips=true` build, it sets `spring.profiles.active=fips` for you. Outside surefire, activate the `fips` Spring profile yourself when using the FIPS jars.
+The test JVM owns approved-only mode.
 
 The bundled `global.yaml` sets two defaults: `log.level.default: DEBUG` and `wire.default_timeout_seconds: 15`.
 
@@ -463,7 +474,7 @@ java org.smallmind.testbench.style.DependencyOrganizer /path/to/smallmind
 == Operational Notes and Troubleshooting
 
 Docker daemon not reachable::
-    `DockerClientUtility` defaults to `tcp://localhost:2375` (plaintext TCP). Set `DOCKER_HOST` to match your daemon (for example a TLS endpoint on `2376`, or a named pipe / socket) before running container-backed tests.
+    `DockerClientUtility` defaults to `tcp://localhost:2375` (plaintext TCP). Set `DOCKER_HOST` to match your daemon (for example a named pipe or socket) before running container-backed tests.
 
 `start` never returns::
     The readiness loop spins without an internal timeout until every service port connects. A hang means the container started but never opened its port — inspect the container's logs. The clean-environment guard does not protect against an image that genuinely fails to come up.
@@ -489,7 +500,7 @@ TestNG-only base class::
     `groundwater` is built on TestNG's `@BeforeClass`/`@AfterClass`. There is no JUnit equivalent; a JUnit-based test must drive `DockerApplications` directly.
 
 Plaintext daemon default::
-    The `tcp://localhost:2375` fallback assumes an unauthenticated TCP daemon. There is no built-in TLS configuration beyond what `DOCKER_HOST` and the docker-java defaults supply.
+    The `tcp://localhost:2375` fallback assumes an unauthenticated TCP daemon. The docker-java certificate-directory TLS configuration needs the ordinary Bouncy Castle jars on the class path, so it is unsupported in a `-Dfips=true` build.
 
 `DependencyReducer` is heuristic::
     It acts on `mvn dependency:analyze` output, which can misclassify dependencies used only via reflection, SPI, or resources. Treat its rewrites as proposals to review, not as authoritative.

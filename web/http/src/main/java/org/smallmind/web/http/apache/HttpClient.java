@@ -45,13 +45,17 @@ import org.apache.hc.client5.http.impl.nio.PoolingAsyncClientConnectionManagerBu
 import org.apache.hc.client5.http.ssl.ClientTlsStrategyBuilder;
 import org.apache.hc.core5.http2.HttpVersionPolicy;
 import org.apache.hc.core5.reactor.IOReactorConfig;
-import org.apache.hc.core5.ssl.SSLContexts;
 import org.apache.hc.core5.util.Timeout;
 import org.smallmind.nutsnbolts.lang.StaticInitializationError;
 
 /**
- * Singleton utility that manages a shared pooled HTTP/1 async client with permissive TLS settings and exposes a
- * blocking execute method built on {@link HttpCallback} semantics.
+ * Singleton utility that manages a shared pooled HTTP/1 async client and exposes a blocking execute method built on {@link HttpCallback} semantics.
+ * <p>
+ * The client is created and started in a static initializer, so any failure surfaces as a {@link StaticInitializationError} the first time the class is used.
+ * It is never closed, and it lives for the life of the JVM. The pool allows 300 connections per route and 300 in total, each socket times out after 5 seconds, and TLS connections are forced to HTTP/1.
+ * <p>
+ * Server certificates are validated according to {@link TrustMode#ALL}, which accepts every certificate chain. The TLS context comes from the flavor's JSSE provider through
+ * {@link TrustMode#newSSLContext()}, so in the FIPS flavor the {@code BCJSSE} provider must be registered before this class is first used.
  */
 public class HttpClient {
 
@@ -63,7 +67,7 @@ public class HttpClient {
 
       PoolingAsyncClientConnectionManager poolingClientConnectionManager = PoolingAsyncClientConnectionManagerBuilder.create()
                                                                              .setDefaultTlsConfig(TlsConfig.custom().setVersionPolicy(HttpVersionPolicy.FORCE_HTTP_1).build())
-                                                                             .setTlsStrategy(ClientTlsStrategyBuilder.create().setSslContext(SSLContexts.custom().loadTrustMaterial((chain, authType) -> true).build()).build())
+                                                                             .setTlsStrategy(ClientTlsStrategyBuilder.create().setSslContext(TrustMode.ALL.newSSLContext()).buildAsync())
                                                                              .build();
 
       poolingClientConnectionManager.setDefaultMaxPerRoute(HTTP_CONCURRENCY_LEVEL);

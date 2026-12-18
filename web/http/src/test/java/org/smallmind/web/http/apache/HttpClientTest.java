@@ -36,9 +36,12 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.security.Security;
 import com.sun.net.httpserver.HttpServer;
 import org.apache.hc.client5.http.async.methods.SimpleHttpRequest;
 import org.apache.hc.client5.http.async.methods.SimpleHttpResponse;
+import org.smallmind.nutsnbolts.security.BouncyCastleSupport;
+import org.smallmind.nutsnbolts.security.SecurityDefaults;
 import org.testng.Assert;
 import org.testng.annotations.AfterClass;
 import org.testng.annotations.BeforeClass;
@@ -57,6 +60,15 @@ public class HttpClientTest {
   @BeforeClass
   public void beforeClass ()
     throws Exception {
+
+    if (SecurityDefaults.getJsseProviderName() != null) {
+      if (Security.getProvider(BouncyCastleSupport.getProviderName()) == null) {
+        Security.insertProviderAt(BouncyCastleSupport.newProvider(), 1);
+      }
+      if (Security.getProvider(SecurityDefaults.getJsseProviderName()) == null) {
+        Security.insertProviderAt(BouncyCastleSupport.newJsseProvider(), 2);
+      }
+    }
 
     server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     server.createContext("/ping", exchange -> {
@@ -92,5 +104,17 @@ public class HttpClientTest {
 
     Assert.assertEquals(response.getCode(), 200);
     Assert.assertEquals(response.getBodyText(), "pong");
+  }
+
+  public void testSslContextComesFromFlavorJsseProvider ()
+    throws Exception {
+
+    String providerName = TrustMode.ALL.newSSLContext().getProvider().getName();
+
+    if (SecurityDefaults.getJsseProviderName() == null) {
+      Assert.assertNotEquals(providerName, "BCJSSE");
+    } else {
+      Assert.assertEquals(providerName, SecurityDefaults.getJsseProviderName());
+    }
   }
 }
