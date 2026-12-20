@@ -4,7 +4,7 @@
   <parent>
     <groupId>org.smallmind</groupId>
     <artifactId>smallmind-claxon</artifactId>
-    <version>7.6.0</version>
+    <version>7.7.0-SNAPSHOT</version>
   </parent>
   <artifactId>claxon-registry</artifactId>
   <packaging>jar</packaging>
