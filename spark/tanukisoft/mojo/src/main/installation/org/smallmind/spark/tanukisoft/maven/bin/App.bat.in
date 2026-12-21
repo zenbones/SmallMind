@@ -2,7 +2,7 @@
 setlocal
 
 rem
-rem Copyright (c) 1999, 2023 Tanuki Software, Ltd.
+rem Copyright (c) 1999, 2026 Tanuki Software, Ltd.
 rem http://www.tanukisoftware.com
 rem All rights reserved.
 rem
@@ -16,7 +16,7 @@ rem
 
 rem -----------------------------------------------------------------------------
 rem These settings can be modified to fit the needs of your application
-rem Optimized for use with version 3.5.54 of the Wrapper.
+rem Optimized for use with version 3.7.5-st of the Wrapper.
 
 rem The base name for the Wrapper binary.
 set _WRAPPER_BASE=wrapper
@@ -62,6 +62,7 @@ echo This script only works with NT-based versions of Windows.
 goto :eof
 
 :nt
+set _WRAPPER_SCRIPT_VERSION=3.7.5
 rem Find the application home.
 rem if no path path specified do the default action
 IF not DEFINED _WRAPPER_DIR goto dir_undefined
@@ -83,62 +84,117 @@ rem Use an absolute path to the wrapper
 set _REALPATH="%_WRAPPER_DIR_QUOTED:"=%"
 
 :pathfound
-rem
-rem Decide on the specific Wrapper binary to use (See delta-pack)
-rem
-if "%PROCESSOR_ARCHITEW6432%"=="AMD64" goto amd64
-if "%PROCESSOR_ARCHITECTURE%"=="AMD64" goto amd64
-if "%PROCESSOR_ARCHITECTURE%"=="IA64" goto ia64
-:x86_32
-set _WRAPPER_L_EXE="%_REALPATH:"=%%_WRAPPER_BASE%-windows-x86-32.exe"
-set _BIN_BITS="32"
-goto search
-:amd64
-set _WRAPPER_L_EXE="%_REALPATH:"=%%_WRAPPER_BASE%-windows-x86-64.exe"
-set _BIN_BITS="64"
-goto search
-:ia64
-set _WRAPPER_L_EXE="%_REALPATH:"=%%_WRAPPER_BASE%-windows-ia-64.exe"
-set _BIN_BITS="64"
-goto search
-:search
-set _WRAPPER_EXE="%_WRAPPER_L_EXE:"=%"
-if exist %_WRAPPER_EXE% goto check_lic_bits
-set _WRAPPER_EXE="%_REALPATH:"=%%_WRAPPER_BASE%.exe"
-if exist %_WRAPPER_EXE% goto conf
-if %_BIN_BITS%=="64" goto x86_32
-echo Unable to locate a Wrapper executable using any of the following names:
-echo %_WRAPPER_L_EXE%
-echo %_WRAPPER_EXE%
-goto preexitpause
-
-:check_lic_bits
-if %_BIN_BITS%=="64" (
-    set _CHECK_LIC_BITS=true
-)
-
-rem
 rem Find the wrapper.conf
-rem
-:conf
+set _WRAPPER_CONF="%_WRAPPER_CONF_DEFAULT:"=%"
 if [%_WRAPPER_CONF_OVERRIDE%]==[true] (
-    set _WRAPPER_CONF="%~f1"
-    if not [%_WRAPPER_CONF%]==[""] (
+    if not "%1"=="" (
+        rem An argument was supplied
+        if not "%~1"=="" (
+            rem Not empty -> override
+            set _WRAPPER_CONF="%~f1"
+        )
         shift
-        goto conf
     )
 )
-set _WRAPPER_CONF="%_WRAPPER_CONF_DEFAULT:"=%"
 
-rem The command should not be called inside a IF, else errorlevel would be 0
-if not [%_CHECK_LIC_BITS%]==[true] goto conf
-%_WRAPPER_EXE% --request_delta_binary_bits %_WRAPPER_CONF% > nul 2>&1
-if %errorlevel% equ 32 (
-    set _CHECK_LIC_BITS=false
-    goto x86_32
+rem Decide on the specific Wrapper binary to use (See delta-pack)
+if "%PROCESSOR_ARCHITEW6432%"=="AMD64" goto amd64
+if "%PROCESSOR_ARCHITEW6432%"=="ARM64" goto arm64
+if "%PROCESSOR_ARCHITECTURE%"=="AMD64" goto amd64
+if "%PROCESSOR_ARCHITECTURE%"=="ARM64" goto arm64
+:x86_32
+set "_WRAPPER_BASE_L=%_WRAPPER_BASE%-windows-x86-32.exe"
+set "_DIST_ARCH=x86"
+goto search
+:amd64
+set "_WRAPPER_BASE_L=%_WRAPPER_BASE%-windows-x86-64.exe"
+set "_DIST_ARCH=amd64"
+goto search
+:arm64
+set "_WRAPPER_BASE_L=%_WRAPPER_BASE%-windows-arm-64.exe"
+set "_DIST_ARCH=aarch64"
+goto search
+:search
+set _WRAPPER_EXE="%_REALPATH:"=%%_WRAPPER_BASE_L%"
+if exist %_WRAPPER_EXE% goto find_launch_binary
+if not defined _WRAPPER_MISSING_EXES (
+    set _WRAPPER_MISSING_EXES=%_WRAPPER_EXE%
+) else (
+    set _WRAPPER_MISSING_EXES=%_WRAPPER_MISSING_EXES% %_WRAPPER_EXE%
+)
+if "%_DIST_ARCH%"=="%_JVM_ARCH%" (
+    echo Incompatible JVM architecture '%_JVM_ARCH%' detected.
+    echo   Missing executable: %_WRAPPER_BASE_L%
+    goto preexitpause
+)
+if "%_DIST_ARCH%"=="amd64" goto x86_32
+if "%_DIST_ARCH%"=="aarch64" goto amd64
+set _WRAPPER_EXE="%_REALPATH:"=%%_WRAPPER_BASE%.exe"
+if exist %_WRAPPER_EXE% goto pass_through
+echo Unable to locate a Wrapper executable using any of the following paths:
+for %%P in (%_WRAPPER_MISSING_EXES%) do (
+    echo   %%~P
+)
+echo   %_WRAPPER_EXE:"=%
+goto preexitpause
+
+:find_launch_binary
+if "%_REQUEST_JVM_ARCH%"=="true" (
+    rem Request only once.
+    set "_REQUEST_JVM_ARCH=false"
+) else if not defined _JVM_ARCH (
+    set "_REQUEST_JVM_ARCH=true"
+)
+set "_CHECK_LIC_BITS=false"
+if "%_DIST_ARCH%" neq "x86" (
+    set "_CHECK_LIC_BITS=true"
 )
 
-:conf
+rem First, verify that the binaries and the JVM target the same CPU architecture.
+if not [%_REQUEST_JVM_ARCH%]==[true] goto check_jvm_arch
+rem Note: Use a loop to catch the output. 'call' forces the loop's internal cmd /c to
+rem       keep the paths quoted, thus preserving any spaces or parentheses inside them.
+rem       We can't reliably get errorlevel inside the loop, but we don't need to.
+rem       The code below tries to match specific architectures, and prints an error otherwise.
+for /f "delims=" %%I in ('call %_WRAPPER_EXE% --jvm_arch %_WRAPPER_CONF%') do (
+    set "_JVM_ARCH=%%I"
+    goto check_jvm_arch
+)
+
+rem The loop found nothing at all.
+rem Print a message if the configuration file specifies the java command, otherwise let the Wrapper log its own message.
+findstr /b /c:"wrapper.java.command=" %_WRAPPER_CONF:/=\% >nul 2>&1
+if %errorlevel% equ 0 (
+    echo Cannot select a Wrapper binary matching the JVM architecture: The JVM architecture could not be determined.
+)
+
+:check_jvm_arch
+if not defined _JVM_ARCH goto check_lic_bits
+if "%_JVM_ARCH%" neq "%_DIST_ARCH%" (
+    if "%_JVM_ARCH%"=="x86" goto x86_32
+    if "%_JVM_ARCH%"=="amd64" goto amd64
+    if "%_JVM_ARCH%"=="aarch64" goto arm64
+
+    if [%_REQUEST_JVM_ARCH%]==[true] (
+        rem Log a single warning after the request and continue.
+        echo Cannot select a Wrapper binary matching the JVM architecture: Unknown JVM architecture '%_JVM_ARCH%'.
+    )
+)
+
+:check_lic_bits
+rem The command should not be called inside a IF, else errorlevel would be 0
+if not [%_CHECK_LIC_BITS%]==[true] goto pass_through
+%_WRAPPER_EXE% --request_delta_binary_bits %_WRAPPER_CONF% > nul 2>&1
+if %errorlevel% equ 32 (
+    if not defined _JVM_ARCH goto x86_32
+    if "%_JVM_ARCH%"=="x86" goto x86_32
+
+    echo The 32-bit license can only be used with the 32-bit Wrapper executable, which is incompatible with the detected JVM architecture ^(%_JVM_ARCH%^).
+    echo Please check the value of the wrapper.java.command property in %_WRAPPER_CONF%.
+    goto preexitpause
+)
+
+:pass_through
 if [%_PASS_THROUGH%]==[true] (
     set _PASS_THROUGH=app_args
 )
@@ -183,11 +239,11 @@ rem   2) Check that the arg matches the pattern of a property (the command shoul
 echo %1 | findstr ^wrapper\..*\=.*$ > nul 2>&1
 if %errorlevel% equ 0 goto append
 echo %1 | findstr ^.*\=.*$ > nul 2>&1
-if %errorlevel% equ 0 goto unkown_property
+if %errorlevel% equ 0 goto unknown_property
 rem Not a valid assignment.
 echo WARNING: Encountered an invalid configuration property assignment '%~1'. When PASS_THROUGH is set to 'both', any argument before '--' should be in the format '^<property_name^>=^<value^>'.
 goto append
-:unkown_property
+:unknown_property
 rem The property name is not starting with 'wrapper.' so invalid.
 rem Extract the property name (this should be outside of a IF-ELSE block)
 for /f "tokens=1* delims==" %%a in ("%~1") do set _COMMAND_PROP=%%a

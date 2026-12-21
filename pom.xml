@@ -164,7 +164,7 @@
     <sun.xml.ws.version>4.0.5</sun.xml.ws.version>
     <surefire.version>3.5.6</surefire.version>
     <syslog4j.version>0.9.30</syslog4j.version>
-    <tanukisoft.version>3.5.54</tanukisoft.version>
+    <tanukisoft.version>3.7.5</tanukisoft.version>
     <testng.version>7.12.0</testng.version>
     <tyrus.version>2.2.2</tyrus.version>
     <unboundid.ldapsdk.version>7.0.1</unboundid.ldapsdk.version>
